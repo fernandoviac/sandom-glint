@@ -1,0 +1,1214 @@
+  ;; The frame records of Glint format 8 (sandom-glint docs/streams.md).
+  ;; The engine keeps its own command, glyph, scroll, stop, scrollbar and
+  ;; request records. A server endpoint converts the pending frame from the
+  ;; engine records to the format 8 records when it encodes the frame
+  ;; ($remoteRasterEncodeFrame); a client endpoint converts the received
+  ;; frame back before it plans the frame ($remoteRasterDecodeFrame). Each
+  ;; frame slot holds both forms: the engine streams at the slot's spans,
+  ;; the format 8 streams at its wire spans.
+  ;;
+  ;; Format 8 against the engine records:
+  ;; - text (2): 56 bytes; weight u16 in CSS units; flag 0x04 synthetic
+  ;;   oblique; no line height, ascent or descent; the glyph offset counts
+  ;;   14-byte glyph entries;
+  ;; - image (3): 40 bytes; the image index in the space of its kind, the
+  ;;   kind at byte 36 (0 decoded image, 1 color glyph bitmap), no
+  ;;   GLYPH_BITMAP flag;
+  ;; - color glyph (23): a cache slot draw, 12 bytes: the connection's
+  ;;   cache slot and the glyph origin, in place of the engine's image
+  ;;   command of a cache slot;
+  ;; - box shadow (4): the border-box extension always follows (an outset
+  ;;   shadow without one has a box of zero size); no BORDER_BOX flag;
+  ;; - SVG path (9): 40 bytes; the path index in the space of its kind, the
+  ;;   kind at byte 36 (0 SVG path, 1 color glyph layer, 2 text stroke); no
+  ;;   8-byte tail;
+  ;; - clip entry with PATH_MASK: the path index in the space of its kind,
+  ;;   the kind at entry byte 44;
+  ;; - rect (1): flags & 3 is never 0;
+  ;; - rect with gradient kind 8 (the color picker's OKLCH plane): an Image
+  ;;   command of the server's raster of the plane (image index
+  ;;   $GLINT_PLANE_IMAGE_BASE + n, remote_raster_next_plane), then a
+  ;;   border-only rect when the rect paints a border;
+  ;; - gradient extension: bits 6-7 of the kind are the extend mode (0 pad,
+  ;;   1 repeat, 2 reflect); the stop offset is a stop entry index; no
+  ;;   kind 8; flags bit 1 is engine-only (the client sets it: the stops
+  ;;   hold the components of the interpolation space);
+  ;; - scrollbar (22) and scrollbar rows: a scrollbar group (u32) for each
+  ;;   scroller, numbered in the order of the markers;
+  ;; - node (19): not sent;
+  ;; - glyph entry: glyph, pen x, ink x, ink y (14 bytes);
+  ;; - scroll table: entry 0, then the entries that the frame references,
+  ;;   numbered from 1 in the order of first reference;
+  ;; - gradient stops: the stops that the gradients use, in the order of
+  ;;   first use; each stop holds the components of the interpolation
+  ;;   space of its gradient and the missing bits of that space
+  ;;   ($rrfmEncodeStop);
+  ;; - resource requests: a 4-byte header (the row count), rows in one total
+  ;;   order; fonts and variation keys are numbers of the connection; a
+  ;;   path row holds the path index in the space of its kind and the kind
+  ;;   at row byte 16, in the order (kind, index, coverage).
+  ;; The connection numbers the color glyph cache slots, the color glyph
+  ;; path slots (remote-raster-color.watpart) and the color glyph layer
+  ;; paths (remote-raster.watpart, $remoteRasterPathWireIndex) in the order
+  ;; of first use.
+
+  (global $GLINT_TEXT_SIZE i32 (i32.const 56))
+  (global $GLINT_TEXT_FLAG_SYNTHETIC_OBLIQUE i32 (i32.const 0x04))
+  (global $GLINT_GLYPH_ENTRY_SIZE i32 (i32.const 14))
+  (global $GLINT_BOX_SHADOW_SIZE i32 (i32.const 120))
+  (global $GLINT_REQUEST_HEADER_SIZE i32 (i32.const 4))
+  (global $GLINT_SCROLLBAR_VIEWPORT i32 (i32.const -1))
+  (global $GLINT_IMAGE_SIZE i32 (i32.const 40))
+  (global $GLINT_SVG_PATH_SIZE i32 (i32.const 40))
+  (global $GLINT_COLOR_GLYPH_OPCODE i32 (i32.const 23))
+  (global $GLINT_COLOR_GLYPH_SIZE i32 (i32.const 12))
+  (global $GLINT_REQUEST_PATH_KIND i32 (i32.const 16))
+
+  ;; The size of the format 8 command at $pointer with $remaining bytes
+  ;; left in the stream, or 0 for an opcode that format 8 does not have or
+  ;; a command that the end of the stream cuts.
+  (func $remoteRasterWireCommandSize (param $pointer i32) (param $remaining i32) (result i32)
+    (local $opcode i32) (local $flags i32) (local $size i32)
+    (if (i32.lt_u (local.get $remaining) (i32.const 4)) (then (return (i32.const 0))))
+    (local.set $opcode (i32.load8_u (local.get $pointer)))
+    (local.set $flags (i32.load8_u offset=1 (local.get $pointer)))
+    (block $sized
+      (if (i32.eq (local.get $opcode) (i32.const 1))
+        (then
+          (local.set $size (i32.add (i32.const 148)
+            (i32.add (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 8)))
+              (select (i32.const 40) (i32.const 0) (i32.and (local.get $flags) (i32.const 4))))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 2))
+        (then
+          (local.set $size (i32.add (global.get $GLINT_TEXT_SIZE)
+            (i32.add (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))
+              (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2))))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 3))
+        (then
+          (local.set $size (i32.add (global.get $GLINT_IMAGE_SIZE) (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE))
+        (then (local.set $size (global.get $GLINT_COLOR_GLYPH_SIZE)) (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 4))
+        (then
+          (local.set $size (i32.add (global.get $GLINT_BOX_SHADOW_SIZE)
+            (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2)))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 5))
+        (then
+          (local.set $size (i32.add (i32.const 4) (i32.mul (i32.load16_u offset=2 (local.get $pointer)) (i32.const 80))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 7))
+        (then
+          (local.set $size (i32.add (i32.const 24) (i32.mul (i32.load16_u offset=2 (local.get $pointer)) (i32.const 84))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 9))
+        (then
+          (local.set $size (i32.add (global.get $GLINT_SVG_PATH_SIZE)
+            (i32.add (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))
+              (select (i32.const 40) (i32.const 0) (i32.and (local.get $flags) (i32.const 2))))))
+          (br $sized)))
+      (if (i32.eq (local.get $opcode) (i32.const 10))
+        (then
+          (local.set $size (i32.add (i32.const 88) (i32.mul (i32.load16_u offset=2 (local.get $pointer)) (i32.const 84))))
+          (br $sized)))
+      (if (i32.or (i32.eq (local.get $opcode) (i32.const 20)) (i32.eq (local.get $opcode) (i32.const 22)))
+        (then (local.set $size (i32.const 8)) (br $sized)))
+      (if (i32.or (i32.or (i32.eq (local.get $opcode) (i32.const 6)) (i32.eq (local.get $opcode) (i32.const 8)))
+            (i32.and (i32.ge_u (local.get $opcode) (i32.const 11)) (i32.le_u (local.get $opcode) (i32.const 18))))
+        (then (local.set $size (i32.const 4)) (br $sized)))
+      (return (i32.const 0)))
+    (if (i32.gt_u (local.get $size) (local.get $remaining)) (then (return (i32.const 0))))
+    (local.get $size))
+  ;; The size of the format 8 command at $pointer, for a host or a test
+  ;; that walks the commands of a received frame.
+  (func (export "remote_raster_command_size") (param $pointer i32) (param $remaining i32) (result i32)
+    (call $remoteRasterWireCommandSize (local.get $pointer) (local.get $remaining)))
+
+  ;; Clears span $span and gives it $length zero bytes. Returns its
+  ;; pointer, or 0 when it cannot grow.
+  (func $remoteRasterZeroSpan (param $span i32) (param $length i32) (result i32)
+    (local $at i32)
+    (i32.store offset=4 (local.get $span) (i32.const 0))
+    (local.set $at (call $remoteRasterAppend (local.get $span) (local.get $length)))
+    (if (local.get $at) (then (memory.fill (local.get $at) (i32.const 0) (local.get $length))))
+    (local.get $at))
+  ;; ---------------------------------------------------------------------
+  ;; Index kinds (remote-raster.watpart, "Index kinds of format 8").
+
+  ;; Server: writes the format 8 form of the engine image command at
+  ;; $command ($size bytes) at $target: a Color glyph command for a cache
+  ;; slot (12 bytes), else an Image command ($size + 4 bytes) with the
+  ;; index in the space of its kind and the kind. Returns 1, or -1.
+  (func $rrfmEncodeImage (param $state i32) (param $command i32) (param $size i32) (param $target i32) (param $offset i32) (result i32)
+    (local $slot i32) (local $number i32) (local $kind i32) (local $index i32)
+    (local.set $slot (call $rrcCommandSlot (local.get $command)))
+    (if (i32.ge_s (local.get $slot) (i32.const 0))
+      (then
+        (local.set $number (call $remoteRasterSlotNumber (local.get $state) (global.get $remoteRasterColorSlotMap) (local.get $slot)))
+        (if (i32.lt_s (local.get $number) (i32.const 0))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COLOR_GLYPH) (local.get $offset) (local.get $slot)))))
+        (i32.store (local.get $target) (i32.or (global.get $GLINT_COLOR_GLYPH_OPCODE) (i32.shl (local.get $number) (i32.const 16))))
+        (f32.store offset=4 (local.get $target) (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_IMAGE_OFFSET_UV_X))))
+        (f32.store offset=8 (local.get $target) (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_IMAGE_OFFSET_UV_Y))))
+        (return (i32.const 1))))
+    (local.set $kind (select (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP) (global.get $REMOTE_RASTER_IMAGE_DECODED)
+      (i32.ne (i32.and (i32.load8_u offset=1 (local.get $command)) (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP)) (i32.const 0))))
+    (local.set $index (i32.sub (i32.load16_u offset=2 (local.get $command)) (call $remoteRasterImageBase (local.get $kind))))
+    (if (i32.ge_u (local.get $index) (call $remoteRasterImageSpace (local.get $kind)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
+        (i32.load16_u offset=2 (local.get $command))))))
+    (memory.copy (local.get $target) (local.get $command) (global.get $renderer_engine_CMD_IMAGE_SIZE))
+    (i32.store8 offset=1 (local.get $target)
+      (i32.and (i32.load8_u offset=1 (local.get $command)) (i32.xor (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP) (i32.const 255))))
+    (i32.store16 offset=2 (local.get $target) (local.get $index))
+    (i32.store offset=36 (local.get $target) (local.get $kind))
+    (memory.copy (i32.add (local.get $target) (global.get $GLINT_IMAGE_SIZE))
+      (i32.add (local.get $command) (global.get $renderer_engine_CMD_IMAGE_SIZE))
+      (i32.sub (local.get $size) (global.get $renderer_engine_CMD_IMAGE_SIZE)))
+    (i32.const 1))
+
+  ;; Server: writes the format 8 form of the engine SVG path command at
+  ;; $command ($size bytes) at $target ($size - 4 bytes): the path index in
+  ;; the space of its kind, the kind, the extensions without the engine's
+  ;; 8-byte tail. Returns 1, or -1.
+  (func $rrfmEncodeSvgPath (param $state i32) (param $command i32) (param $size i32) (param $target i32) (result i32)
+    (local $path i32) (local $index i32)
+    (local.set $path (i32.load16_u offset=2 (local.get $command)))
+    (local.set $index (call $remoteRasterPathWireIndex (local.get $state) (local.get $path) (i32.const 0)))
+    (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
+    (memory.copy (local.get $target) (local.get $command) (i32.const 36))
+    (i32.store16 offset=2 (local.get $target) (local.get $index))
+    (i32.store offset=36 (local.get $target) (call $remoteRasterPathKind (local.get $path)))
+    (memory.copy (i32.add (local.get $target) (global.get $GLINT_SVG_PATH_SIZE)) (i32.add (local.get $command) (i32.const 36))
+      (i32.sub (local.get $size) (i32.const 44)))
+    (i32.const 1))
+
+  ;; Server: rewrites the clip entry at $entry, a copy of an engine entry,
+  ;; into format 8: an entry with PATH_MASK names its path by the index in
+  ;; the space of its kind, with the kind at entry byte 44. Returns 1, or
+  ;; -1.
+  (func $rrfmEncodeClipEntry (param $state i32) (param $entry i32) (result i32)
+    (local $path i32) (local $index i32)
+    (if (i32.eqz (i32.and (i32.load8_u (local.get $entry)) (global.get $renderer_engine_CLIP_ENTRY_FLAG_PATH_MASK)))
+      (then (return (i32.const 1))))
+    (local.set $path (i32.load offset=20 align=1 (local.get $entry)))
+    (local.set $index (call $remoteRasterPathWireIndex (local.get $state) (local.get $path) (i32.const 0)))
+    (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
+    (i32.store offset=20 align=1 (local.get $entry) (local.get $index))
+    (i64.store offset=44 align=1 (local.get $entry) (i64.extend_i32_u (call $remoteRasterPathKind (local.get $path))))
+    (i32.const 1))
+
+  ;; Whether the path row at $left comes before the path row at $right in
+  ;; the order (kind, index, coverage) of format 8.
+  (func $rrfmPathRowBefore (param $left i32) (param $right i32) (result i32)
+    (local $a i32) (local $b i32)
+    (local.set $a (i32.load8_u offset=16 (local.get $left)))
+    (local.set $b (i32.load8_u offset=16 (local.get $right)))
+    (if (i32.ne (local.get $a) (local.get $b)) (then (return (i32.lt_u (local.get $a) (local.get $b)))))
+    (local.set $a (i32.load align=1 (local.get $left)))
+    (local.set $b (i32.load align=1 (local.get $right)))
+    (if (i32.ne (local.get $a) (local.get $b)) (then (return (i32.lt_u (local.get $a) (local.get $b)))))
+    (i32.lt_u (i32.load16_u offset=12 align=1 (local.get $left)) (i32.load16_u offset=12 align=1 (local.get $right))))
+
+  ;; Server: orders the path rows from $rows to $end (after the glyph rows)
+  ;; by (kind, index, coverage). The connection numbers of the color glyph
+  ;; layer paths need not follow the engine order of their paths.
+  (func $rrfmSortPathRows (param $rows i32) (param $end i32)
+    (local $at i32) (local $back i32) (local $low i64) (local $high i64) (local $last i32)
+    (local.set $at (i32.add (local.get $rows) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+    (block $sorted (loop $rowsLoop
+      (br_if $sorted (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $back (local.get $at))
+      (block $placed (loop $sink
+        (br_if $placed (i32.le_u (local.get $back) (local.get $rows)))
+        (br_if $placed (i32.eqz (call $rrfmPathRowBefore (local.get $back)
+          (i32.sub (local.get $back) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))))
+        ;; Swap the row with the row before it.
+        (local.set $low (i64.load align=1 (local.get $back)))
+        (local.set $high (i64.load offset=8 align=1 (local.get $back)))
+        (local.set $last (i32.load offset=16 align=1 (local.get $back)))
+        (memory.copy (local.get $back) (i32.sub (local.get $back) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE))
+          (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE))
+        (local.set $back (i32.sub (local.get $back) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+        (i64.store align=1 (local.get $back) (local.get $low))
+        (i64.store offset=8 align=1 (local.get $back) (local.get $high))
+        (i32.store offset=16 align=1 (local.get $back) (local.get $last))
+        (br $sink)))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (br $rowsLoop))))
+
+  ;; Client: the engine path index of format 8 path index $index of path
+  ;; kind $kind, or -1 for a kind above $lastKind or an index outside the
+  ;; space of its kind.
+  (func $rrfmEnginePath (param $kind i32) (param $index i32) (param $lastKind i32) (result i32)
+    (if (i32.or (i32.gt_u (local.get $kind) (local.get $lastKind))
+          (i32.ge_u (local.get $index) (call $remoteRasterPathSpace (local.get $kind))))
+      (then (return (i32.const -1))))
+    (i32.add (call $remoteRasterPathBase (local.get $kind)) (local.get $index)))
+
+  ;; Client: writes the engine image command of the format 8 Image command
+  ;; at $command ($size bytes) at $target ($size - 4 bytes). Returns 1, or
+  ;; -1 with error 18 for the GLYPH_BITMAP bit, a kind above 1 or an index
+  ;; outside the space of its kind.
+  (func $rrfmDecodeImage (param $state i32) (param $command i32) (param $size i32) (param $target i32) (param $offset i32) (result i32)
+    (local $flags i32) (local $kind i32) (local $index i32)
+    (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+    (local.set $kind (i32.load8_u offset=36 (local.get $command)))
+    (local.set $index (i32.load16_u offset=2 (local.get $command)))
+    (if (i32.and (local.get $flags) (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $flags)))))
+    (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $kind)))))
+    (if (i32.ge_u (local.get $index) (call $remoteRasterImageSpace (local.get $kind)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $index)))))
+    (memory.copy (local.get $target) (local.get $command) (global.get $renderer_engine_CMD_IMAGE_SIZE))
+    (i32.store8 offset=1 (local.get $target) (i32.or (local.get $flags)
+      (select (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP) (i32.const 0)
+        (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP)))))
+    (i32.store16 offset=2 (local.get $target) (i32.add (call $remoteRasterImageBase (local.get $kind)) (local.get $index)))
+    (memory.copy (i32.add (local.get $target) (global.get $renderer_engine_CMD_IMAGE_SIZE))
+      (i32.add (local.get $command) (global.get $GLINT_IMAGE_SIZE)) (i32.sub (local.get $size) (global.get $GLINT_IMAGE_SIZE)))
+    (i32.const 1))
+
+  ;; Client: writes the engine image command of a cache slot for the Color
+  ;; glyph command at $command at $target (36 bytes), as
+  ;; engine-color-glyph.watpart $ccEmitInstance writes it: the slot's box
+  ;; from the origin, the origin in the source fields. Returns 1, or -1
+  ;; with error 18 for flags that are not 0 or a slot that no Color glyph
+  ;; message installed.
+  (func $rrfmDecodeColorGlyph (param $state i32) (param $command i32) (param $target i32) (param $offset i32) (result i32)
+    (local $slot i32) (local $record i32) (local $x f32) (local $y f32)
+    (if (i32.load8_u offset=1 (local.get $command))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
+        (i32.load8_u offset=1 (local.get $command))))))
+    (local.set $slot (i32.load16_u offset=2 (local.get $command)))
+    (if (i32.ge_u (local.get $slot) (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount))))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $slot)))))
+    (local.set $record (call $renderer_engine_ccSlotRecord (local.get $slot)))
+    (local.set $x (f32.load offset=4 align=1 (local.get $command)))
+    (local.set $y (f32.load offset=8 align=1 (local.get $command)))
+    (i32.store8 (local.get $target) (global.get $renderer_engine_CMD_IMAGE))
+    (i32.store8 offset=1 (local.get $target)
+      (i32.or (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP) (global.get $renderer_engine_CMD_IMAGE_FLAG_PIXELATED)))
+    (i32.store16 offset=2 (local.get $target) (i32.add (global.get $renderer_engine_COLOR_GLYPH_CACHE_INDEX_BASE) (local.get $slot)))
+    (f32.store offset=4 (local.get $target) (f32.add (local.get $x) (f32.load offset=40 (local.get $record))))
+    (f32.store offset=8 (local.get $target) (f32.add (local.get $y) (f32.load offset=44 (local.get $record))))
+    (f32.store offset=12 (local.get $target) (f32.sub (f32.load offset=48 (local.get $record)) (f32.load offset=40 (local.get $record))))
+    (f32.store offset=16 (local.get $target) (f32.sub (f32.load offset=52 (local.get $record)) (f32.load offset=44 (local.get $record))))
+    (f32.store offset=20 (local.get $target) (local.get $x))
+    (f32.store offset=24 (local.get $target) (local.get $y))
+    (f32.store offset=28 (local.get $target) (f32.const 0))
+    (f32.store offset=32 (local.get $target) (f32.const 0))
+    (i32.const 1))
+
+  ;; Client: writes the engine SVG path command of the format 8 SVG path
+  ;; command at $command ($size bytes) at $target ($size + 4 bytes): the
+  ;; engine path index, the extensions, a zero 8-byte tail. Returns 1, or
+  ;; -1 with error 18 for a kind above 2 or an index outside its space.
+  (func $rrfmDecodeSvgPath (param $state i32) (param $command i32) (param $size i32) (param $target i32) (param $offset i32) (result i32)
+    (local $path i32)
+    (local.set $path (call $rrfmEnginePath (i32.load8_u offset=36 (local.get $command)) (i32.load16_u offset=2 (local.get $command))
+      (global.get $GLINT_PATH_KIND_TEXT_STROKE)))
+    (if (i32.lt_s (local.get $path) (i32.const 0))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
+        (select (i32.load8_u offset=36 (local.get $command)) (i32.load16_u offset=2 (local.get $command))
+          (i32.gt_u (i32.load8_u offset=36 (local.get $command)) (global.get $GLINT_PATH_KIND_TEXT_STROKE)))))))
+    (memory.copy (local.get $target) (local.get $command) (i32.const 36))
+    (i32.store16 offset=2 (local.get $target) (local.get $path))
+    (memory.copy (i32.add (local.get $target) (i32.const 36)) (i32.add (local.get $command) (global.get $GLINT_SVG_PATH_SIZE))
+      (i32.sub (local.get $size) (global.get $GLINT_SVG_PATH_SIZE)))
+    (i64.store align=1 (i32.add (local.get $target) (i32.sub (local.get $size) (i32.const 4))) (i64.const 0))
+    (i32.const 1))
+
+  ;; Client: rewrites the format 8 clip entry at $entry (a copy in the
+  ;; engine stream) into the engine form: an entry with PATH_MASK names its
+  ;; engine path index, and entry bytes 44 to 47 are 0. Returns 1, or -1
+  ;; with error 18 for a kind above 2 or an index outside its space.
+  (func $rrfmDecodeClipEntry (param $state i32) (param $entry i32) (param $offset i32) (result i32)
+    (local $kind i32) (local $path i32)
+    (if (i32.eqz (i32.and (i32.load8_u (local.get $entry)) (global.get $renderer_engine_CLIP_ENTRY_FLAG_PATH_MASK)))
+      (then (return (i32.const 1))))
+    (local.set $kind (i32.load8_u offset=44 (local.get $entry)))
+    (local.set $path (call $rrfmEnginePath (local.get $kind) (i32.load offset=20 align=1 (local.get $entry))
+      (global.get $GLINT_PATH_KIND_TEXT_STROKE)))
+    (if (i32.lt_s (local.get $path) (i32.const 0))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
+        (select (local.get $kind) (i32.load offset=20 align=1 (local.get $entry))
+          (i32.gt_u (local.get $kind) (global.get $GLINT_PATH_KIND_TEXT_STROKE)))))))
+    (i32.store offset=20 align=1 (local.get $entry) (local.get $path))
+    (i32.store offset=44 align=1 (local.get $entry) (i32.const 0))
+    (i32.const 1))
+
+
+  ;; ---------------------------------------------------------------------
+  ;; Server.
+
+  ;; The format 8 number of engine scroll reference $reference of the frame
+  ;; in slot $slot: 0 stays 0; another reference takes the next entry of
+  ;; the wire scroll table, a copy of its engine entry, at its first use.
+  ;; -1 with error 18 for a reference outside the engine table.
+  (func $rrfmScrollReference (param $state i32) (param $slot i32) (param $reference i32) (param $offset i32) (result i32)
+    (local $engine i32) (local $wire i32) (local $map i32) (local $number i32) (local $at i32)
+    (if (i32.eqz (local.get $reference)) (then (return (i32.const 0))))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)))
+    (if (i32.ge_u (local.get $reference) (i32.shr_u (i32.load offset=4 (local.get $engine)) (i32.const 3)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $reference)))))
+    (local.set $map (i32.add (i32.load (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterScrollMap)))
+      (i32.shl (local.get $reference) (i32.const 2))))
+    (local.set $number (i32.load (local.get $map)))
+    (if (local.get $number) (then (return (local.get $number))))
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)))
+    (local.set $number (i32.shr_u (i32.load offset=4 (local.get $wire)) (i32.const 3)))
+    (local.set $at (call $remoteRasterAppend (local.get $wire) (i32.const 8)))
+    (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i64.store (local.get $at) (i64.load (i32.add (i32.load (local.get $engine)) (i32.shl (local.get $reference) (i32.const 3)))))
+    (i32.store (local.get $map) (local.get $number))
+    (local.get $number))
+
+  ;; Whether the $length bytes at $left and at $right are equal.
+  (func $rrfmSameBytes (param $left i32) (param $right i32) (param $length i32) (result i32)
+    (local $index i32)
+    (block $done (loop $bytes
+      (br_if $done (i32.ge_u (local.get $index) (local.get $length)))
+      (if (i32.ne (i32.load8_u (i32.add (local.get $left) (local.get $index))) (i32.load8_u (i32.add (local.get $right) (local.get $index))))
+        (then (return (i32.const 0))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $bytes)))
+    (i32.const 1))
+
+  ;; Server: writes the engine stop entry at $source (encoded sRGB) at
+  ;; $target in its format 8 form for interpolation space $space: the
+  ;; position, the components of the space as the raster plan converts
+  ;; them ($rasterGradientSrgbToSpace), the straight alpha, the missing
+  ;; bits of the space ($rasterGradientMissingMask: a powerless hue is
+  ;; missing) with the hint bit, and the length.
+  (func $rrfmEncodeStop (param $source i32) (param $target i32) (param $space i32)
+    (local $flags i32) (local $missing i32)
+    (local.set $flags (i32.load offset=20 (local.get $source)))
+    (local.set $missing (call $rasterGradientMissingMask (local.get $source) (local.get $space)))
+    (call $rasterGradientSrgbToSpace (local.get $source) (local.get $space) (local.get $flags))
+    (i32.store (local.get $target) (i32.load (local.get $source)))
+    (f32.store offset=4 (local.get $target) (f32.demote_f64 (call $load0 (call $VEC))))
+    (f32.store offset=8 (local.get $target) (f32.demote_f64 (call $load1 (call $VEC))))
+    (f32.store offset=12 (local.get $target) (f32.demote_f64 (call $load2 (call $VEC))))
+    (i32.store offset=16 (local.get $target) (i32.load offset=16 (local.get $source)))
+    (i32.store offset=20 (local.get $target) (i32.or (local.get $missing) (i32.and (local.get $flags) (i32.const 16))))
+    (i32.store offset=24 (local.get $target) (i32.load offset=24 (local.get $source))))
+
+  ;; The format 8 stop index of the $count engine stops at byte $stopOffset
+  ;; of the frame in slot $slot, for a gradient of interpolation space
+  ;; $space: the stops in the form of the space ($rrfmEncodeStop) join the
+  ;; wire stop stream at their first use, and equal wire bytes later take
+  ;; the same index. The stops of a color glyph layer lie in engine memory
+  ;; past the frame's stop stream, from the stop pool's base. -1 for an
+  ;; error (error 18 for a space above 14).
+  (func $rrfmStopIndex (param $state i32) (param $slot i32) (param $stopOffset i32) (param $count i32) (param $space i32)
+    (param $offset i32) (result i32)
+    (local $engine i32) (local $wire i32) (local $map i32) (local $entry i32) (local $end i32) (local $bytes i32)
+    (local $source i32) (local $index i32) (local $at i32) (local $length i32) (local $stop i32)
+    (if (i32.gt_u (local.get $space) (i32.const 14))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $space)))))
+    (local.set $bytes (i32.mul (local.get $count) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS)))
+    (if (i64.le_u (i64.add (i64.extend_i32_u (local.get $stopOffset)) (i64.extend_i32_u (local.get $bytes)))
+          (i64.extend_i32_u (i32.load offset=4 (local.get $engine))))
+      (then (local.set $source (i32.add (i32.load (local.get $engine)) (local.get $stopOffset))))
+      (else
+        (if (i64.gt_u (i64.add (i64.add (i64.extend_i32_u (global.get $renderer_engine_GRADIENT_STOP_POOL_BASE))
+                (i64.extend_i32_u (local.get $stopOffset))) (i64.extend_i32_u (local.get $bytes)))
+              (i64.shl (i64.extend_i32_u (memory.size)) (i64.const 16)))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $stopOffset)))))
+        (local.set $source (i32.add (global.get $renderer_engine_GRADIENT_STOP_POOL_BASE) (local.get $stopOffset)))))
+    ;; The wire form of the stops, at the end of the wire stop stream.
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS)))
+    (local.set $length (i32.load offset=4 (local.get $wire)))
+    (local.set $at (call $remoteRasterAppend (local.get $wire) (local.get $bytes)))
+    (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (block $converted (loop $stops
+      (br_if $converted (i32.ge_u (local.get $stop) (local.get $count)))
+      (call $rrfmEncodeStop
+        (i32.add (local.get $source) (i32.mul (local.get $stop) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+        (i32.add (local.get $at) (i32.mul (local.get $stop) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+        (local.get $space))
+      (local.set $stop (i32.add (local.get $stop) (i32.const 1)))
+      (br $stops)))
+    ;; Rows: stop count, wire index. An earlier set with equal wire bytes
+    ;; gives its index, and the new copy leaves the stream.
+    (local.set $map (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterStopMap)))
+    (local.set $entry (i32.load (local.get $map)))
+    (local.set $end (i32.add (local.get $entry) (i32.load offset=4 (local.get $map))))
+    (block $absent (loop $search
+      (br_if $absent (i32.ge_u (local.get $entry) (local.get $end)))
+      (if (i32.eq (i32.load (local.get $entry)) (local.get $count))
+        (then
+          (if (call $rrfmSameBytes (local.get $at)
+                (i32.add (i32.load (local.get $wire)) (i32.mul (i32.load offset=4 (local.get $entry)) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+                (local.get $bytes))
+            (then
+              (i32.store offset=4 (local.get $wire) (local.get $length))
+              (return (i32.load offset=4 (local.get $entry)))))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 8)))
+      (br $search)))
+    (local.set $index (i32.div_u (local.get $length) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+    (local.set $at (call $remoteRasterAppend (local.get $map) (i32.const 8)))
+    (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i32.store (local.get $at) (local.get $count))
+    (i32.store offset=4 (local.get $at) (local.get $index))
+    (local.get $index))
+
+  ;; The scrollbar group of engine node $node: its position in the group
+  ;; list, added at its first use; the viewport keeps 0xFFFFFFFF. -1 when
+  ;; the list cannot grow (the viewport's value is the caller's).
+  (func $rrfmScrollbarGroup (param $state i32) (param $node i32) (result i64)
+    (local $list i32) (local $count i32) (local $index i32) (local $at i32)
+    (if (i32.eq (local.get $node) (global.get $GLINT_SCROLLBAR_VIEWPORT)) (then (return (i64.const 0xFFFFFFFF))))
+    (local.set $list (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterGroupMap)))
+    (local.set $count (i32.shr_u (i32.load offset=4 (local.get $list)) (i32.const 2)))
+    (block $absent (loop $search
+      (br_if $absent (i32.ge_u (local.get $index) (local.get $count)))
+      (if (i32.eq (i32.load (i32.add (i32.load (local.get $list)) (i32.shl (local.get $index) (i32.const 2)))) (local.get $node))
+        (then (return (i64.extend_i32_u (local.get $index)))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $search)))
+    (local.set $at (call $remoteRasterAppend (local.get $list) (i32.const 4)))
+    (if (i32.eqz (local.get $at)) (then (drop (call $remoteRasterAllocationFailure (local.get $state))) (return (i64.const -1))))
+    (i32.store (local.get $at) (local.get $node))
+    (i64.extend_i32_u (local.get $count)))
+
+  ;; Rewrites the engine gradient extension at $extension into format 8 in
+  ;; place: the extend mode, and the stop index of the stops in the form
+  ;; of the interpolation space. Returns 1, or -1.
+  (func $rrfmEncodeGradient (param $state i32) (param $slot i32) (param $extension i32) (param $offset i32) (result i32)
+    (local $kind i32) (local $count i32) (local $index i32)
+    (local.set $kind (i32.load8_u (local.get $extension)))
+    (if (i32.eq (i32.and (local.get $kind) (i32.const 0xC0)) (i32.const 0xC0))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $kind)))))
+    (i32.store8 (local.get $extension) (i32.or (i32.and (local.get $kind) (i32.const 63))
+      (select (i32.const 0x40) (select (i32.const 0x80) (i32.const 0) (i32.and (local.get $kind) (i32.const 0x40)))
+        (i32.and (local.get $kind) (i32.const 0x80)))))
+    (local.set $count (i32.load8_u offset=1 (local.get $extension)))
+    (if (i32.eqz (local.get $count)) (then (i32.store offset=4 align=1 (local.get $extension) (i32.const 0)) (return (i32.const 1))))
+    (local.set $index (call $rrfmStopIndex (local.get $state) (local.get $slot)
+      (i32.load offset=4 align=1 (local.get $extension)) (local.get $count)
+      (i32.and (i32.load8_u offset=3 (local.get $extension)) (i32.const 15)) (local.get $offset)))
+    (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
+    (i32.store offset=4 align=1 (local.get $extension) (local.get $index))
+    (i32.const 1))
+
+  ;; Rewrites the scroll reference (u16) at $at to its format 8 number.
+  ;; Returns 1, or -1.
+  (func $rrfmEncodeScrollField (param $state i32) (param $slot i32) (param $at i32) (param $offset i32) (result i32)
+    (local $number i32)
+    (local.set $number (call $rrfmScrollReference (local.get $state) (local.get $slot) (i32.load16_u (local.get $at)) (local.get $offset)))
+    (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const -1))))
+    (if (i32.gt_u (local.get $number) (i32.const 0xFFFF))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $number)))))
+    (i32.store16 (local.get $at) (local.get $number))
+    (i32.const 1))
+
+  ;; Writes the format 8 text command of the engine text command at
+  ;; $command to $target. Returns 1, or -1.
+  (func $rrfmEncodeText (param $state i32) (param $command i32) (param $target i32) (param $offset i32) (result i32)
+    (local $flags i32) (local $glyphs i32) (local $font i32) (local $number i32) (local $key i32) (local $extensions i32)
+    (local.set $flags (i32.and (i32.load8_u offset=1 (local.get $command)) (i32.const 3)))
+    (local.set $glyphs (i32.load offset=4 (local.get $command)))
+    (if (i32.rem_u (local.get $glyphs) (global.get $renderer_engine_GLYPH_ENTRY_SIZE))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $glyphs)))))
+    (local.set $font (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT))))
+    (if (i32.ge_u (local.get $font) (global.get $renderer_engine_fontTableCount))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX) (local.get $offset) (local.get $font)))))
+    (local.set $number (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterFontOrder) (local.get $font)))
+    (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const -1))))
+    (local.set $key (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_VARIATIONS))))
+    (if (local.get $key)
+      (then
+        (local.set $key (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterVariationOrder) (local.get $key)))
+        (if (i32.lt_s (local.get $key) (i32.const 0)) (then (return (i32.const -1))))
+        (local.set $key (i32.add (local.get $key) (i32.const 1)))))
+    ;; Synthetic oblique: an italic style on a face that is not italic.
+    (if (i32.and (i32.eq (call $renderer_engine_textCommandStyle (local.get $command)) (i32.const 1))
+          (i32.eqz (i32.load (i32.add (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+            (i32.mul (local.get $font) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE))) (global.get $renderer_engine_FONT_TABLE_OFFSET_ITALIC)))))
+      (then (local.set $flags (i32.or (local.get $flags) (global.get $GLINT_TEXT_FLAG_SYNTHETIC_OBLIQUE)))))
+    (i32.store8 (local.get $target) (i32.const 2))
+    (i32.store8 offset=1 (local.get $target) (local.get $flags))
+    (i32.store16 offset=2 (local.get $target) (i32.load16_u offset=2 (local.get $command)))
+    (i32.store offset=4 (local.get $target)
+      (i32.mul (i32.div_u (local.get $glyphs) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)) (global.get $GLINT_GLYPH_ENTRY_SIZE)))
+    ;; x, y, font size.
+    (memory.copy (i32.add (local.get $target) (i32.const 8)) (i32.add (local.get $command) (i32.const 8)) (i32.const 12))
+    (f32.store offset=20 (local.get $target) (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_BL))))
+    (memory.copy (i32.add (local.get $target) (i32.const 24))
+      (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_COLOR)) (i32.const 16))
+    (f32.store offset=40 (local.get $target) (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_OPSZ))))
+    (i32.store16 offset=44 (local.get $target) (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_UPEM))))
+    (i32.store16 offset=46 (local.get $target) (local.get $number))
+    (i32.store16 offset=48 (local.get $target) (call $renderer_engine_textCommandWeight (local.get $command)))
+    (i32.store16 offset=50 (local.get $target) (local.get $key))
+    (i32.store offset=52 (local.get $target) (call $renderer_engine_textCommandStyle (local.get $command)))
+    ;; The transform and text-shadow extensions.
+    (local.set $extensions (i32.add (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))
+      (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2)))))
+    (memory.copy (i32.add (local.get $target) (global.get $GLINT_TEXT_SIZE))
+      (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_SIZE)) (local.get $extensions))
+    (i32.const 1))
+
+  ;; The gradient extension of the engine command at $command when it is
+  ;; a rect with gradient kind 8 (the color picker's OKLCH plane), else 0.
+  ;; Format 8 has no kind 8: the server sends the plane as an image of its
+  ;; own raster (remote-raster-plane.watpart).
+  (func $rrfmPlaneExtension (param $command i32) (result i32)
+    (local $flags i32) (local $extension i32)
+    (if (i32.ne (i32.load8_u (local.get $command)) (global.get $renderer_engine_CMD_RECT)) (then (return (i32.const 0))))
+    (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+    (if (i32.eqz (i32.and (local.get $flags) (global.get $renderer_engine_CMD_RECT_FLAG_GRADIENT))) (then (return (i32.const 0))))
+    (local.set $extension (i32.add (local.get $command) (i32.add (global.get $renderer_engine_CMD_RECT_SIZE)
+      (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (global.get $renderer_engine_CMD_RECT_FLAG_TRANSFORM))))))
+    (if (i32.ne (i32.and (i32.load8_u (local.get $extension)) (i32.const 63)) (global.get $RASTER_PLAN_GRADIENT_KIND_OKLCH_PLANE))
+      (then (return (i32.const 0))))
+    (local.get $extension))
+
+  ;; The gradient extension of the engine command at $command when it is
+  ;; a rect with gradient kind 8 whose fill paints, else 0. Such a rect
+  ;; takes the next plane image. A border-only rect (flags & 3 = 2) paints
+  ;; no gradient.
+  (func $rrfmPlaneImageExtension (param $command i32) (result i32)
+    (if (i32.eq (i32.and (i32.load8_u offset=1 (local.get $command)) (i32.const 3)) (global.get $renderer_engine_CMD_RECT_FLAG_BORDER))
+      (then (return (i32.const 0))))
+    (call $rrfmPlaneExtension (local.get $command)))
+
+  ;; Server: appends to wire stream 0 at $wire the format 8 form of the
+  ;; engine rect with gradient kind 8 at $command ($flags its flags): an
+  ;; Image command of plane image $ordinal when its fill paints, then a
+  ;; border-only rect when it paints a border of a width above 0 (the
+  ;; border draws over the fill, as in the rect shader). Returns the next
+  ;; plane ordinal, or -1 (error 18 for a plane ordinal outside the plane
+  ;; images).
+  (func $rrfmEncodePlane (param $state i32) (param $wire i32) (param $command i32) (param $flags i32) (param $ordinal i32)
+    (param $offset i32) (result i32)
+    (local $transform i32) (local $at i32) (local $size i32)
+    (local.set $transform (i32.and (local.get $flags) (global.get $renderer_engine_CMD_RECT_FLAG_TRANSFORM)))
+    (if (call $rrfmPlaneImageExtension (local.get $command))
+      (then
+        (if (i32.ge_u (local.get $ordinal) (global.get $GLINT_PLANE_IMAGE_COUNT))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $ordinal)))))
+        (local.set $at (call $remoteRasterAppend (local.get $wire)
+          (i32.add (global.get $GLINT_IMAGE_SIZE) (select (i32.const 24) (i32.const 0) (local.get $transform)))))
+        (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+        (i32.store8 (local.get $at) (global.get $renderer_engine_CMD_IMAGE))
+        ;; An image snaps also with a transform; a rect with a transform or
+        ;; NO_PIXEL_SNAP does not.
+        (i32.store8 offset=1 (local.get $at)
+          (i32.or (select (global.get $renderer_engine_CMD_IMAGE_FLAG_TRANSFORM) (i32.const 0) (local.get $transform))
+            (select (global.get $renderer_engine_CMD_IMAGE_FLAG_NO_PIXEL_SNAP) (i32.const 0)
+              (i32.and (local.get $flags) (i32.or (global.get $renderer_engine_CMD_RECT_FLAG_TRANSFORM)
+                (global.get $renderer_engine_CMD_RECT_FLAG_NO_PIXEL_SNAP))))))
+        (i32.store16 offset=2 (local.get $at) (i32.add (global.get $GLINT_PLANE_IMAGE_BASE) (local.get $ordinal)))
+        (memory.copy (i32.add (local.get $at) (i32.const 4)) (i32.add (local.get $command) (i32.const 4)) (i32.const 16))
+        (f32.store offset=20 (local.get $at) (f32.const 0))
+        (f32.store offset=24 (local.get $at) (f32.const 0))
+        (f32.store offset=28 (local.get $at) (f32.const 1))
+        (f32.store offset=32 (local.get $at) (f32.const 1))
+        (i32.store offset=36 (local.get $at) (global.get $REMOTE_RASTER_IMAGE_DECODED))
+        (if (local.get $transform)
+          (then (memory.copy (i32.add (local.get $at) (global.get $GLINT_IMAGE_SIZE))
+            (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_SIZE)) (i32.const 24))))
+        (local.set $ordinal (i32.add (local.get $ordinal) (i32.const 1)))))
+    (if (i32.and (i32.ne (i32.and (local.get $flags) (i32.const 3)) (global.get $renderer_engine_CMD_RECT_FLAG_FILL))
+          (i32.or
+            (i32.or (f32.gt (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_BORDER_TOP))) (f32.const 0))
+              (f32.gt (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_BORDER_RIGHT))) (f32.const 0)))
+            (i32.or (f32.gt (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_BORDER_BOTTOM))) (f32.const 0))
+              (f32.gt (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_BORDER_LEFT))) (f32.const 0)))))
+      (then
+        ;; The rect without FILL and GRADIENT, with a transparent fill.
+        (local.set $size (i32.add (global.get $renderer_engine_CMD_RECT_SIZE) (select (i32.const 24) (i32.const 0) (local.get $transform))))
+        (local.set $at (call $remoteRasterAppend (local.get $wire) (local.get $size)))
+        (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+        (memory.copy (local.get $at) (local.get $command) (local.get $size))
+        (i32.store8 offset=1 (local.get $at) (i32.or (i32.and (local.get $flags) (i32.const 0x78)) (global.get $renderer_engine_CMD_RECT_FLAG_BORDER)))
+        (f32.store offset=32 (local.get $at) (f32.const 0))))
+    (local.get $ordinal))
+
+  ;; Server: writes the format 8 streams of the engine frame in slot $slot
+  ;; into the slot's wire spans, numbering the fonts and the variation keys
+  ;; of the connection. Returns 1, or -1.
+  (func $remoteRasterEncodeFrame (param $state i32) (param $slot i32) (result i32)
+    (local $engine i32) (local $commands i32) (local $length i32) (local $offset i32) (local $size i32) (local $command i32)
+    (local $opcode i32) (local $flags i32) (local $wire i32) (local $target i32) (local $wireSize i32) (local $index i32)
+    (local $count i32) (local $at i32) (local $end i32) (local $group i64) (local $node f32) (local $font i32) (local $key i32)
+    (local $stream i32) (local $extension i32) (local $pathRows i32) (local $path i32) (local $planeOrdinal i32)
+    (block $cleared (loop $streams
+      (br_if $cleared (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)))
+      (i32.store offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (local.get $stream)) (i32.const 0))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $streams)))
+    ;; Entry 0 of the scroll table, and empty maps.
+    (if (i32.eqz (call $remoteRasterZeroSpan (call $remoteRasterWireSpan (local.get $state) (local.get $slot)
+          (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)) (i32.const 8)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)))
+    (if (i32.eqz (call $remoteRasterZeroSpan (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterScrollMap))
+          (i32.add (i32.shr_u (i32.load offset=4 (local.get $engine)) (i32.const 1)) (i32.const 4))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterStopMap)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterGroupMap)) (i32.const 0))
+    ;; Stream 0.
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $length (i32.load offset=4 (local.get $engine)))
+    (block $commandsDone (loop $commandsLoop
+      (br_if $commandsDone (i32.ge_u (local.get $offset) (local.get $length)))
+      (local.set $command (i32.add (i32.load (local.get $engine)) (local.get $offset)))
+      (local.set $size (call $renderer_engine_rasterCommandSize (local.get $command) (i32.sub (local.get $length) (local.get $offset))))
+      (local.set $opcode (i32.load8_u (local.get $command)))
+      (if (i32.eqz (local.get $size))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $opcode)))))
+      (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+      (block $written
+        ;; Node markers stay on the server.
+        (br_if $written (i32.eq (local.get $opcode) (i32.const 19)))
+        ;; A rect with gradient kind 8: an Image of the plane, and the border.
+        (if (call $rrfmPlaneExtension (local.get $command))
+          (then
+            (local.set $planeOrdinal (call $rrfmEncodePlane (local.get $state) (local.get $wire) (local.get $command) (local.get $flags)
+              (local.get $planeOrdinal) (local.get $offset)))
+            (if (i32.lt_s (local.get $planeOrdinal) (i32.const 0)) (then (return (i32.const -1))))
+            (br $written)))
+        (local.set $wireSize (local.get $size))
+        (if (i32.eq (local.get $opcode) (i32.const 2))
+          (then (local.set $wireSize (i32.sub (local.get $size)
+            (i32.sub (global.get $renderer_engine_CMD_TEXT_SIZE) (global.get $GLINT_TEXT_SIZE))))))
+        (if (i32.eq (local.get $opcode) (i32.const 4))
+          (then (local.set $wireSize (i32.add (global.get $GLINT_BOX_SHADOW_SIZE)
+            (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2)))))))
+        (if (i32.eq (local.get $opcode) (i32.const 3))
+          (then (local.set $wireSize (select (global.get $GLINT_COLOR_GLYPH_SIZE) (i32.add (local.get $size) (i32.const 4))
+            (i32.ge_s (call $rrcCommandSlot (local.get $command)) (i32.const 0))))))
+        (if (i32.eq (local.get $opcode) (i32.const 9))
+          (then (local.set $wireSize (i32.sub (local.get $size) (i32.const 4)))))
+        (local.set $target (call $remoteRasterAppend (local.get $wire) (local.get $wireSize)))
+        (if (i32.eqz (local.get $target)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+        (if (i32.eq (local.get $opcode) (i32.const 3))
+          (then
+            (if (i32.lt_s (call $rrfmEncodeImage (local.get $state) (local.get $command) (local.get $size) (local.get $target) (local.get $offset))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 9))
+          (then
+            (if (i32.lt_s (call $rrfmEncodeSvgPath (local.get $state) (local.get $command) (local.get $size) (local.get $target)) (i32.const 0))
+              (then (return (i32.const -1))))
+            (if (i32.and (local.get $flags) (i32.const 2))
+              (then
+                (if (i32.lt_s (call $rrfmEncodeGradient (local.get $state) (local.get $slot)
+                      (i32.add (local.get $target) (i32.add (global.get $GLINT_SVG_PATH_SIZE)
+                        (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))))
+                      (local.get $offset)) (i32.const 0))
+                  (then (return (i32.const -1))))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 2))
+          (then
+            (if (i32.lt_s (call $rrfmEncodeText (local.get $state) (local.get $command) (local.get $target) (local.get $offset)) (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 4))
+          (then
+            ;; The fields and the transform, then the border-box extension,
+            ;; zero for an outset shadow without one.
+            (memory.copy (local.get $target) (local.get $command) (i32.sub (local.get $wireSize) (i32.const 48)))
+            (i32.store8 offset=1 (local.get $target) (i32.and (local.get $flags) (i32.const 3)))
+            (if (i32.and (local.get $flags) (i32.const 5))
+              (then (memory.copy (i32.add (local.get $target) (i32.sub (local.get $wireSize) (i32.const 48)))
+                (i32.add (local.get $command) (i32.sub (local.get $wireSize) (i32.const 48))) (i32.const 48)))
+              (else (memory.fill (i32.add (local.get $target) (i32.sub (local.get $wireSize) (i32.const 48))) (i32.const 0) (i32.const 48))))
+            (br $written)))
+        (memory.copy (local.get $target) (local.get $command) (local.get $wireSize))
+        (if (i32.eq (local.get $opcode) (i32.const 1))
+          (then
+            (if (i32.eqz (i32.and (local.get $flags) (i32.const 3)))
+              (then (i32.store8 offset=1 (local.get $target) (i32.or (local.get $flags) (i32.const 3)))))
+            (if (i32.and (local.get $flags) (i32.const 4))
+              (then
+                (if (i32.lt_s (call $rrfmEncodeGradient (local.get $state) (local.get $slot)
+                      (i32.add (local.get $target) (i32.add (i32.const 148) (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 8)))))
+                      (local.get $offset)) (i32.const 0))
+                  (then (return (i32.const -1))))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 5))
+          (then
+            (local.set $count (i32.load16_u offset=2 (local.get $target)))
+            (local.set $index (i32.const 0))
+            (block $entriesDone (loop $entries
+              (br_if $entriesDone (i32.ge_u (local.get $index) (local.get $count)))
+              (if (i32.lt_s (call $rrfmEncodeScrollField (local.get $state) (local.get $slot)
+                    (i32.add (local.get $target) (i32.add (i32.const 80) (i32.mul (local.get $index) (i32.const 80)))) (local.get $offset))
+                    (i32.const 0))
+                (then (return (i32.const -1))))
+              (if (i32.lt_s (call $rrfmEncodeClipEntry (local.get $state)
+                    (i32.add (local.get $target) (i32.add (i32.const 4) (i32.mul (local.get $index) (i32.const 80))))) (i32.const 0))
+                (then (return (i32.const -1))))
+              (local.set $index (i32.add (local.get $index) (i32.const 1)))
+              (br $entries)))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 10))
+          (then
+            (if (i32.lt_s (call $rrfmEncodeScrollField (local.get $state) (local.get $slot)
+                  (i32.add (local.get $target) (i32.add (i32.const 84) (i32.mul (i32.load16_u offset=2 (local.get $target)) (i32.const 84))))
+                  (local.get $offset)) (i32.const 0))
+              (then (return (i32.const -1))))
+            (if (i32.lt_s (call $rrfmEncodeClipEntry (local.get $state)
+                  (i32.add (local.get $target) (i32.add (i32.const 8) (i32.mul (i32.load16_u offset=2 (local.get $target)) (i32.const 84)))))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 20))
+          (then
+            (if (i32.lt_s (call $rrfmEncodeScrollField (local.get $state) (local.get $slot) (i32.add (local.get $target) (i32.const 2))
+                  (local.get $offset)) (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 22))
+          (then
+            (local.set $group (call $rrfmScrollbarGroup (local.get $state) (i32.load offset=4 (local.get $target))))
+            (if (i64.lt_s (local.get $group) (i64.const 0)) (then (return (i32.const -1))))
+            (i32.store offset=4 (local.get $target) (i32.wrap_i64 (local.get $group))))))
+      (local.set $offset (i32.add (local.get $offset) (local.get $size)))
+      (br $commandsLoop)))
+    ;; Stream 1: glyph, pen x, ink x, ink y of each engine glyph entry.
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS)))
+    (local.set $length (i32.load offset=4 (local.get $engine)))
+    (if (i32.rem_u (local.get $length) (global.get $renderer_engine_GLYPH_ENTRY_SIZE))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_GLYPHS)))))
+    (local.set $count (i32.div_u (local.get $length) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+    (local.set $target (call $remoteRasterAppend
+      (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS))
+      (i32.mul (local.get $count) (global.get $GLINT_GLYPH_ENTRY_SIZE))))
+    (if (i32.and (i32.eqz (local.get $target)) (i32.ne (local.get $count) (i32.const 0)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.load (local.get $engine)))
+    (local.set $index (i32.const 0))
+    (block $glyphsDone (loop $glyphs
+      (br_if $glyphsDone (i32.ge_u (local.get $index) (local.get $count)))
+      (i32.store16 (local.get $target) (i32.load16_u (local.get $at)))
+      (f32.store offset=2 align=1 (local.get $target) (f32.load align=1 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_OFFSET_X_OFFSET))))
+      (f32.store offset=6 align=1 (local.get $target) (f32.load align=1 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_OFFSET_INK_X))))
+      (f32.store offset=10 align=1 (local.get $target) (f32.load align=1 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_OFFSET_INK_Y))))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+      (local.set $target (i32.add (local.get $target) (global.get $GLINT_GLYPH_ENTRY_SIZE)))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $glyphs)))
+    ;; Stream 4: the scrollbar group of each row.
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))
+    (local.set $length (i32.load offset=4 (local.get $engine)))
+    (if (i32.rem_u (local.get $length) (i32.const 40))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))))
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))
+    (if (i32.eqz (call $remoteRasterPutBytes (local.get $wire) (i32.load (local.get $engine)) (local.get $length)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.load (local.get $wire)))
+    (local.set $end (i32.add (local.get $at) (local.get $length)))
+    (block $rowsDone (loop $rows
+      (br_if $rowsDone (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $node (f32.load (local.get $at)))
+      (local.set $group (call $rrfmScrollbarGroup (local.get $state)
+        (if (result i32) (f32.lt (local.get $node) (f32.const 0))
+          (then (global.get $GLINT_SCROLLBAR_VIEWPORT))
+          (else (i32.trunc_sat_f32_u (local.get $node))))))
+      (if (i64.lt_s (local.get $group) (i64.const 0)) (then (return (i32.const -1))))
+      (i32.store (local.get $at) (i32.wrap_i64 (local.get $group)))
+      (local.set $at (i32.add (local.get $at) (i32.const 40)))
+      (br $rows)))
+    ;; Stream 5: the row count, then the rows with the fonts and the keys
+    ;; of the connection, the glyph rows in one total order, the path rows
+    ;; with their kinds in the order (kind, index, coverage).
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (local.set $length (i32.load offset=4 (local.get $engine)))
+    (if (i32.eqz (local.get $length)) (then (return (i32.const 1))))
+    (if (i32.or (i32.lt_u (local.get $length) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+          (i32.rem_u (i32.sub (local.get $length) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+            (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))))
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (if (i32.eqz (i32.and
+          (call $remoteRasterPutU32 (local.get $wire)
+            (i32.div_u (i32.sub (local.get $length) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+              (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+          (call $remoteRasterPutBytes (local.get $wire)
+            (i32.add (i32.load (local.get $engine)) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+            (i32.sub (local.get $length) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.add (i32.load (local.get $wire)) (global.get $GLINT_REQUEST_HEADER_SIZE)))
+    (local.set $end (i32.add (i32.load (local.get $wire)) (i32.load offset=4 (local.get $wire))))
+    (block $requestsDone (loop $requests
+      (br_if $requestsDone (i32.ge_u (local.get $at) (local.get $end)))
+      (if (i32.eq (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
+            (global.get $renderer_engine_GLYPH_REQUEST_KIND_GLYPH))
+        (then
+          (local.set $font (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterFontOrder)
+            (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_FONT)))))
+          (if (i32.lt_s (local.get $font) (i32.const 0)) (then (return (i32.const -1))))
+          (i32.store16 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_FONT)) (local.get $font))
+          (local.set $key (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS))))
+          (if (local.get $key)
+            (then
+              (local.set $key (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterVariationOrder) (local.get $key)))
+              (if (i32.lt_s (local.get $key) (i32.const 0)) (then (return (i32.const -1))))
+              (i32.store16 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS))
+                (i32.add (local.get $key) (i32.const 1))))))
+        (else
+          (local.set $path (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
+          (local.set $index (call $remoteRasterPathWireIndex (local.get $state) (local.get $path) (i32.const 0)))
+          (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
+          (i32.store (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX)) (local.get $index))
+          (i32.store (i32.add (local.get $at) (global.get $GLINT_REQUEST_PATH_KIND)) (call $remoteRasterPathKind (local.get $path)))
+          (if (i32.eqz (local.get $pathRows)) (then (local.set $pathRows (local.get $at))))))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (br $requests)))
+    (if (local.get $pathRows) (then (call $rrfmSortPathRows (local.get $pathRows) (local.get $end))))
+    (call $remoteRasterSortRequestRuns (local.get $state)
+      (i32.add (i32.load (local.get $wire)) (global.get $GLINT_REQUEST_HEADER_SIZE)) (local.get $end)))
+
+  ;; ---------------------------------------------------------------------
+  ;; Client.
+
+  ;; The engine font of font number $number of the connection, or -1 with
+  ;; error 8 at $offset.
+  (func $remoteRasterClientFont (param $state i32) (param $number i32) (param $offset i32) (result i32)
+    (local $order i32) (local $count i32)
+    (local.set $order (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)))
+    (local.set $count (i32.shr_u (i32.load offset=4 (local.get $order)) (i32.const 2)))
+    (if (i32.ge_u (local.get $number) (local.get $count))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX)
+        (select (local.get $offset) (local.get $count) (i32.ge_s (local.get $offset) (i32.const 0))) (local.get $number)))))
+    (i32.load (i32.add (i32.load (local.get $order)) (i32.shl (local.get $number) (i32.const 2)))))
+
+  ;; Rewrites the format 8 gradient extension at $extension of a command
+  ;; of opcode $opcode into the engine form in place, with the engine-only
+  ;; flag STOPS_IN_SPACE: the raster plan reads the stops as the
+  ;; components of the interpolation space. $stops is the number of wire
+  ;; stop entries. Returns 1, or -1 with error 18 for a kind outside the
+  ;; kinds of the opcode (rect 1 to 3; SVG path 1, 2 and 4 to 7), an
+  ;; extend mode that the kind does not have, a flag other than TILED or a
+  ;; stop span outside stream 3.
+  (func $rrfmDecodeGradient (param $state i32) (param $extension i32) (param $opcode i32) (param $stops i32) (param $offset i32)
+    (result i32)
+    (local $kind i32) (local $base i32) (local $extend i32) (local $count i32) (local $index i32) (local $flags i32)
+    (local.set $kind (i32.load8_u (local.get $extension)))
+    (local.set $base (i32.and (local.get $kind) (i32.const 63)))
+    (local.set $extend (i32.shr_u (local.get $kind) (i32.const 6)))
+    (if (i32.or
+          (i32.or (i32.eq (local.get $extend) (i32.const 3))
+            (i32.and (i32.eq (local.get $extend) (i32.const 2))
+              (i32.or (i32.lt_u (local.get $base) (i32.const 4)) (i32.gt_u (local.get $base) (i32.const 7)))))
+          (i32.or (i32.eqz (local.get $base))
+            (if (result i32) (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_RECT))
+              (then (i32.gt_u (local.get $base) (i32.const 3)))
+              (else (i32.or (i32.eq (local.get $base) (i32.const 3)) (i32.gt_u (local.get $base) (i32.const 7)))))))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $kind)))))
+    (local.set $flags (i32.load8_u offset=2 (local.get $extension)))
+    (if (i32.and (local.get $flags) (i32.xor (global.get $renderer_engine_GRADIENT_FLAG_TILED) (i32.const 255)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $flags)))))
+    (i32.store8 offset=2 (local.get $extension) (i32.or (local.get $flags) (global.get $renderer_engine_GRADIENT_FLAG_STOPS_IN_SPACE)))
+    (i32.store8 (local.get $extension) (i32.or (local.get $base)
+      (select (i32.const 0x80) (select (i32.const 0x40) (i32.const 0) (i32.eq (local.get $extend) (i32.const 2)))
+        (i32.eq (local.get $extend) (i32.const 1)))))
+    (local.set $count (i32.load8_u offset=1 (local.get $extension)))
+    (local.set $index (i32.load offset=4 align=1 (local.get $extension)))
+    (if (i64.gt_u (i64.add (i64.extend_i32_u (local.get $index)) (i64.extend_i32_u (local.get $count))) (i64.extend_i32_u (local.get $stops)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $index)))))
+    (i32.store offset=4 align=1 (local.get $extension) (i32.mul (local.get $index) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+    (i32.const 1))
+
+  ;; Writes the engine text command of the format 8 text command at
+  ;; $command to $target. $glyphBytes is the length of wire stream 1.
+  ;; Returns 1, or -1.
+  (func $rrfmDecodeText (param $state i32) (param $command i32) (param $target i32) (param $glyphBytes i32) (param $offset i32) (result i32)
+    (local $glyphs i32) (local $weight i32) (local $font i32) (local $key i32) (local $flags i32)
+    (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+    (local.set $glyphs (i32.load offset=4 align=1 (local.get $command)))
+    (if (i32.or (i32.rem_u (local.get $glyphs) (global.get $GLINT_GLYPH_ENTRY_SIZE))
+          (i64.gt_u (i64.add (i64.extend_i32_u (local.get $glyphs))
+              (i64.mul (i64.extend_i32_u (i32.load16_u offset=2 (local.get $command))) (i64.extend_i32_u (global.get $GLINT_GLYPH_ENTRY_SIZE))))
+            (i64.extend_i32_u (local.get $glyphBytes))))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $glyphs)))))
+    (local.set $weight (i32.load16_u offset=48 (local.get $command)))
+    (if (i32.or (i32.eqz (local.get $weight)) (i32.gt_u (local.get $weight) (i32.const 1000)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $weight)))))
+    (local.set $key (i32.load16_u offset=50 (local.get $command)))
+    (if (call $remoteRasterVariationMissing (local.get $state) (local.get $key))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $key)))))
+    (local.set $font (call $remoteRasterClientFont (local.get $state) (i32.load16_u offset=46 (local.get $command)) (i32.const -1)))
+    (if (i32.lt_s (local.get $font) (i32.const 0)) (then (return (i32.const -1))))
+    (memory.fill (local.get $target) (i32.const 0) (global.get $renderer_engine_CMD_TEXT_SIZE))
+    (i32.store8 (local.get $target) (i32.const 2))
+    (i32.store8 offset=1 (local.get $target) (i32.and (local.get $flags) (i32.const 3)))
+    (i32.store16 offset=2 (local.get $target) (i32.load16_u offset=2 (local.get $command)))
+    (i32.store offset=4 (local.get $target)
+      (i32.mul (i32.div_u (local.get $glyphs) (global.get $GLINT_GLYPH_ENTRY_SIZE)) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+    (memory.copy (i32.add (local.get $target) (i32.const 8)) (i32.add (local.get $command) (i32.const 8)) (i32.const 12))
+    (f32.store (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_BL)) (f32.load offset=20 align=1 (local.get $command)))
+    (memory.copy (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_COLOR))
+      (i32.add (local.get $command) (i32.const 24)) (i32.const 16))
+    (f32.store (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_OPSZ)) (f32.load offset=40 align=1 (local.get $command)))
+    (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_UPEM)) (i32.load16_u offset=44 (local.get $command)))
+    (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT)) (local.get $font))
+    (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_WEIGHT_AND_STYLE))
+      (i32.or (local.get $weight)
+        (i32.shl (i32.eq (i32.load8_u offset=52 (local.get $command)) (i32.const 1)) (global.get $renderer_engine_CMD_TEXT_STYLE_SHIFT))))
+    ;; A client's wire key k is variation key LANGUAGE_TABLE_MAX_ENTRIES + k.
+    (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_VARIATIONS))
+      (call $remoteRasterClientVariationKey (local.get $key)))
+    (memory.copy (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_SIZE))
+      (i32.add (local.get $command) (global.get $GLINT_TEXT_SIZE))
+      (i32.add (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))
+        (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2)))))
+    (i32.const 1))
+
+  ;; Client: writes the engine streams of the format 8 frame in slot
+  ;; $slot into the slot's engine spans. $revision becomes the revision of
+  ;; the request table. Returns 1, or -1.
+  (func $remoteRasterDecodeFrame (param $state i32) (param $slot i32) (param $revision i32) (result i32)
+    (local $wire i32) (local $engine i32) (local $length i32) (local $offset i32) (local $size i32) (local $command i32)
+    (local $opcode i32) (local $flags i32) (local $target i32) (local $engineSize i32) (local $count i32) (local $index i32)
+    (local $at i32) (local $end i32) (local $glyphBytes i32) (local $stops i32) (local $group i32) (local $source i32)
+    (local $extension i32) (local $stream i32) (local $font i32)
+    ;; The lengths of format 8.
+    (local.set $glyphBytes (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS))))
+    (if (i32.rem_u (local.get $glyphBytes) (global.get $GLINT_GLYPH_ENTRY_SIZE))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $glyphBytes)
+        (global.get $REMOTE_RASTER_STREAM_GLYPHS)))))
+    (local.set $length (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE))))
+    (if (i32.or (i32.and (local.get $length) (i32.const 7)) (i32.lt_u (local.get $length) (i32.const 8)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)))))
+    (local.set $length (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS))))
+    (if (i32.rem_u (local.get $length) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS)))))
+    (local.set $stops (i32.div_u (local.get $length) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
+    (local.set $length (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS))))
+    (if (i32.rem_u (local.get $length) (i32.const 40))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))))
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (local.set $length (i32.load offset=4 (local.get $wire)))
+    (if (local.get $length)
+      (then
+        (if (i32.lt_u (local.get $length) (global.get $GLINT_REQUEST_HEADER_SIZE))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+            (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))))
+        (local.set $count (i32.load (i32.load (local.get $wire))))
+        (if (i64.ne (i64.extend_i32_u (local.get $length))
+              (i64.add (i64.extend_i32_u (global.get $GLINT_REQUEST_HEADER_SIZE))
+                (i64.mul (i64.extend_i32_u (local.get $count)) (i64.extend_i32_u (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (i32.const 0)
+            (local.get $count)))))))
+    (block $cleared (loop $streams
+      (br_if $cleared (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)))
+      (i32.store offset=4 (call $remoteRasterSpan (local.get $state) (local.get $slot) (local.get $stream)) (i32.const 0))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $streams)))
+    ;; Stream 0.
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $length (i32.load offset=4 (local.get $wire)))
+    (block $commandsDone (loop $commandsLoop
+      (br_if $commandsDone (i32.ge_u (local.get $offset) (local.get $length)))
+      (local.set $command (i32.add (i32.load (local.get $wire)) (local.get $offset)))
+      (local.set $size (call $remoteRasterWireCommandSize (local.get $command) (i32.sub (local.get $length) (local.get $offset))))
+      (local.set $opcode (i32.load8_u (local.get $command)))
+      (if (i32.eqz (local.get $size))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $opcode)))))
+      (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+      (local.set $engineSize (local.get $size))
+      (if (i32.eq (local.get $opcode) (i32.const 2))
+        (then (local.set $engineSize (i32.add (local.get $size)
+          (i32.sub (global.get $renderer_engine_CMD_TEXT_SIZE) (global.get $GLINT_TEXT_SIZE))))))
+      (if (i32.eq (local.get $opcode) (i32.const 3))
+        (then (local.set $engineSize (i32.sub (local.get $size) (i32.const 4)))))
+      (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE))
+        (then (local.set $engineSize (global.get $renderer_engine_CMD_IMAGE_SIZE))))
+      (if (i32.eq (local.get $opcode) (i32.const 9))
+        (then (local.set $engineSize (i32.add (local.get $size) (i32.const 4)))))
+      ;; An outset shadow with a box of zero size has no engine border box.
+      (if (i32.and (i32.eq (local.get $opcode) (i32.const 4)) (i32.eqz (i32.and (local.get $flags) (i32.const 1))))
+        (then
+          (local.set $extension (i32.add (local.get $command) (i32.sub (local.get $size) (i32.const 48))))
+          (if (i32.eqz (i32.and (f32.gt (f32.load offset=8 align=1 (local.get $extension)) (f32.const 0))
+                (f32.gt (f32.load offset=12 align=1 (local.get $extension)) (f32.const 0))))
+            (then (local.set $engineSize (i32.sub (local.get $size) (i32.const 48)))))))
+      (local.set $target (call $remoteRasterAppend (local.get $engine) (local.get $engineSize)))
+      (if (i32.eqz (local.get $target)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+      (block $written
+        (if (i32.eq (local.get $opcode) (i32.const 2))
+          (then
+            (if (i32.lt_s (call $rrfmDecodeText (local.get $state) (local.get $command) (local.get $target) (local.get $glyphBytes) (local.get $offset))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 3))
+          (then
+            (if (i32.lt_s (call $rrfmDecodeImage (local.get $state) (local.get $command) (local.get $size) (local.get $target) (local.get $offset))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE))
+          (then
+            (if (i32.lt_s (call $rrfmDecodeColorGlyph (local.get $state) (local.get $command) (local.get $target) (local.get $offset))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 9))
+          (then
+            (if (i32.lt_s (call $rrfmDecodeSvgPath (local.get $state) (local.get $command) (local.get $size) (local.get $target) (local.get $offset))
+                  (i32.const 0))
+              (then (return (i32.const -1))))
+            (if (i32.and (local.get $flags) (i32.const 2))
+              (then
+                (if (i32.lt_s (call $rrfmDecodeGradient (local.get $state)
+                      (i32.add (local.get $target) (i32.add (i32.const 36) (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 1)))))
+                      (local.get $opcode) (local.get $stops) (local.get $offset)) (i32.const 0))
+                  (then (return (i32.const -1))))))
+            (br $written)))
+        (memory.copy (local.get $target) (local.get $command) (select (local.get $size) (local.get $engineSize)
+          (i32.gt_u (local.get $engineSize) (local.get $size))))
+        (if (i32.eq (local.get $opcode) (i32.const 4))
+          (then
+            (i32.store8 offset=1 (local.get $target) (i32.or (i32.and (local.get $flags) (i32.const 3))
+              (select (i32.const 4) (i32.const 0) (i32.eq (local.get $engineSize) (local.get $size)))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 1))
+          (then
+            (if (i32.eqz (i32.and (local.get $flags) (i32.const 3)))
+              (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset) (local.get $flags)))))
+            (if (i32.and (local.get $flags) (i32.const 4))
+              (then
+                (if (i32.lt_s (call $rrfmDecodeGradient (local.get $state)
+                      (i32.add (local.get $target) (i32.add (i32.const 148) (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 8)))))
+                      (local.get $opcode) (local.get $stops) (local.get $offset)) (i32.const 0))
+                  (then (return (i32.const -1))))))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 5))
+          (then
+            (local.set $count (i32.load16_u offset=2 (local.get $target)))
+            (local.set $index (i32.const 0))
+            (block $entriesDone (loop $entries
+              (br_if $entriesDone (i32.ge_u (local.get $index) (local.get $count)))
+              (if (i32.lt_s (call $rrfmDecodeClipEntry (local.get $state)
+                    (i32.add (local.get $target) (i32.add (i32.const 4) (i32.mul (local.get $index) (i32.const 80)))) (local.get $offset))
+                    (i32.const 0))
+                (then (return (i32.const -1))))
+              (local.set $index (i32.add (local.get $index) (i32.const 1)))
+              (br $entries)))
+            (br $written)))
+        (if (i32.eq (local.get $opcode) (i32.const 10))
+          (then
+            (if (i32.lt_s (call $rrfmDecodeClipEntry (local.get $state)
+                  (i32.add (local.get $target) (i32.add (i32.const 8) (i32.mul (i32.load16_u offset=2 (local.get $target)) (i32.const 84))))
+                  (local.get $offset)) (i32.const 0))
+              (then (return (i32.const -1)))))))
+      (local.set $offset (i32.add (local.get $offset) (local.get $size)))
+      (br $commandsLoop)))
+    ;; Stream 1: the engine glyph entries.
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS)))
+    (local.set $count (i32.div_u (local.get $glyphBytes) (global.get $GLINT_GLYPH_ENTRY_SIZE)))
+    (if (i64.gt_u (i64.mul (i64.extend_i32_u (local.get $count)) (i64.extend_i32_u (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+          (i64.extend_i32_u (global.get $renderer_engine_GLYPH_BUFFER_SIZE)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CAPACITY)
+        (global.get $renderer_engine_GLYPH_BUFFER_SIZE) (local.get $glyphBytes)))))
+    (local.set $target (call $remoteRasterZeroSpan (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS))
+      (i32.mul (local.get $count) (global.get $renderer_engine_GLYPH_ENTRY_SIZE))))
+    (if (i32.and (i32.eqz (local.get $target)) (i32.ne (local.get $count) (i32.const 0)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.load (local.get $wire)))
+    (local.set $index (i32.const 0))
+    (block $glyphsDone (loop $glyphs
+      (br_if $glyphsDone (i32.ge_u (local.get $index) (local.get $count)))
+      (i32.store16 (local.get $target) (i32.load16_u (local.get $at)))
+      (f32.store align=1 (i32.add (local.get $target) (global.get $renderer_engine_GLYPH_OFFSET_X_OFFSET)) (f32.load offset=2 align=1 (local.get $at)))
+      (f32.store align=1 (i32.add (local.get $target) (global.get $renderer_engine_GLYPH_OFFSET_INK_X)) (f32.load offset=6 align=1 (local.get $at)))
+      (f32.store align=1 (i32.add (local.get $target) (global.get $renderer_engine_GLYPH_OFFSET_INK_Y)) (f32.load offset=10 align=1 (local.get $at)))
+      (local.set $at (i32.add (local.get $at) (global.get $GLINT_GLYPH_ENTRY_SIZE)))
+      (local.set $target (i32.add (local.get $target) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $glyphs)))
+    ;; Streams 2 and 3 keep their bytes.
+    (local.set $stream (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE))
+    (block $copied (loop $copy
+      (br_if $copied (i32.gt_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS)))
+      (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (local.get $stream)))
+      (if (i32.eqz (call $remoteRasterPutBytes (call $remoteRasterSpan (local.get $state) (local.get $slot) (local.get $stream))
+            (i32.load (local.get $wire)) (i32.load offset=4 (local.get $wire))))
+        (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $copy)))
+    ;; Stream 4: the group of each row as the engine's f32 node.
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)))
+    (if (i32.eqz (call $remoteRasterPutBytes (local.get $engine) (i32.load (local.get $wire)) (i32.load offset=4 (local.get $wire))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.load (local.get $engine)))
+    (local.set $end (i32.add (local.get $at) (i32.load offset=4 (local.get $engine))))
+    (block $rowsDone (loop $rows
+      (br_if $rowsDone (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $group (i32.load (local.get $at)))
+      (f32.store (local.get $at) (if (result f32) (i32.eq (local.get $group) (global.get $GLINT_SCROLLBAR_VIEWPORT))
+        (then (f32.const -1)) (else (f32.convert_i32_u (local.get $group)))))
+      (local.set $at (i32.add (local.get $at) (i32.const 40)))
+      (br $rows)))
+    ;; Stream 5: the engine header, the engine fonts of the glyph rows and
+    ;; the engine path indices of the path rows (error 21 for a path kind
+    ;; above 3 or an index outside the space of its kind; the offset is the
+    ;; field's byte offset in the format 8 stream).
+    (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (local.set $length (i32.load offset=4 (local.get $wire)))
+    (if (i32.eqz (local.get $length)) (then (return (i32.const 1))))
+    (local.set $engine (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (if (i32.eqz (i32.and (i32.and
+          (call $remoteRasterPutU32 (local.get $engine) (i32.load (i32.load (local.get $wire))))
+          (call $remoteRasterPutU32 (local.get $engine) (local.get $revision)))
+          (call $remoteRasterPutBytes (local.get $engine) (i32.add (i32.load (local.get $wire)) (global.get $GLINT_REQUEST_HEADER_SIZE))
+            (i32.sub (local.get $length) (global.get $GLINT_REQUEST_HEADER_SIZE)))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (local.set $at (i32.add (i32.load (local.get $engine)) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))
+    (local.set $end (i32.add (i32.load (local.get $engine)) (i32.load offset=4 (local.get $engine))))
+    (block $requestsDone (loop $requests
+      (br_if $requestsDone (i32.ge_u (local.get $at) (local.get $end)))
+      (if (i32.eq (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
+            (global.get $renderer_engine_GLYPH_REQUEST_KIND_GLYPH))
+        (then
+          (local.set $font (call $remoteRasterClientFont (local.get $state)
+            (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_FONT))) (i32.const -1)))
+          (if (i32.lt_s (local.get $font) (i32.const 0)) (then (return (i32.const -1))))
+          (i32.store16 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_FONT)) (local.get $font))
+          (i32.store16 (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS))
+            (call $remoteRasterClientVariationKey
+              (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS)))))))
+      (if (i32.eq (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
+            (global.get $renderer_engine_GLYPH_REQUEST_KIND_PATH))
+        (then
+          (local.set $index (i32.load8_u (i32.add (local.get $at) (global.get $GLINT_REQUEST_PATH_KIND))))
+          (local.set $source (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
+          ;; The field's offset in the format 8 stream.
+          (local.set $offset (i32.add (i32.sub (i32.sub (local.get $at) (i32.load (local.get $engine)))
+            (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)) (global.get $GLINT_REQUEST_HEADER_SIZE)))
+          (if (i32.gt_u (local.get $index) (global.get $GLINT_PATH_KIND_TEXT_STROKE))
+            (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD)
+              (i32.add (local.get $offset) (global.get $GLINT_REQUEST_PATH_KIND)) (local.get $index)))))
+          (local.set $source (call $rrfmEnginePath (local.get $index) (local.get $source) (global.get $GLINT_PATH_KIND_TEXT_STROKE)))
+          (if (i32.lt_s (local.get $source) (i32.const 0))
+            (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD)
+              (i32.add (local.get $offset) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))
+              (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX)))))))
+          (i32.store (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX)) (local.get $source))
+          (i32.store (i32.add (local.get $at) (global.get $GLINT_REQUEST_PATH_KIND)) (i32.const 0))))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (br $requests)))
+    (i32.const 1))

@@ -1,0 +1,412 @@
+{
+  "frames": [
+    {
+      "clip": "dashboard-motion",
+      "time": 0,
+      "file": "dashboard-motion/0.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 16666,
+      "file": "dashboard-motion/16666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 500000,
+      "file": "dashboard-motion/500000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 1000000,
+      "file": "dashboard-motion/1000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 1016666,
+      "file": "dashboard-motion/1016666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 1033333,
+      "file": "dashboard-motion/1033333.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 1516666,
+      "file": "dashboard-motion/1516666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "dashboard-motion",
+      "time": 2000000,
+      "file": "dashboard-motion/2000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "demo-first-frame",
+      "time": 0,
+      "file": "demo-first-frame/0.png",
+      "width": 1100,
+      "height": 700,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 0,
+      "file": "glint-hotspots/0.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 16666,
+      "file": "glint-hotspots/16666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 500000,
+      "file": "glint-hotspots/500000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 983333,
+      "file": "glint-hotspots/983333.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 1000000,
+      "file": "glint-hotspots/1000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 1016666,
+      "file": "glint-hotspots/1016666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 1500000,
+      "file": "glint-hotspots/1500000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glint-hotspots",
+      "time": 2000000,
+      "file": "glint-hotspots/2000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 0,
+      "file": "wave/0.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 16666,
+      "file": "wave/16666.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 500000,
+      "file": "wave/500000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 983333,
+      "file": "wave/983333.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 1000000,
+      "file": "wave/1000000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 1016666,
+      "file": "wave/1016666.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 1500000,
+      "file": "wave/1500000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 1983333,
+      "file": "wave/1983333.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 2000000,
+      "file": "wave/2000000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 2016666,
+      "file": "wave/2016666.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 2500000,
+      "file": "wave/2500000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 2983333,
+      "file": "wave/2983333.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 3000000,
+      "file": "wave/3000000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 3016666,
+      "file": "wave/3016666.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 3500000,
+      "file": "wave/3500000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 3983333,
+      "file": "wave/3983333.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "wave",
+      "time": 4000000,
+      "file": "wave/4000000.png",
+      "width": 1280,
+      "height": 720,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    }
+  ]
+}

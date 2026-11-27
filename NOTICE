@@ -1,0 +1,33 @@
+Sandom Glint
+Copyright 2026 DevBlanket AB
+
+This repository is a snapshot of the published files of Sandom Glint.
+
+The Glint specification (docs/*.md) and README.md are licensed under the
+Creative Commons Attribution 4.0 International License. See
+docs/legal/CC-BY-4.0.txt.
+
+The conformance tools (tools/), the conformance clips and their expected
+frames (test/fixtures/) and .gitignore are licensed under the Apache
+License, Version 2.0. See LICENSE.
+
+The Glint implementation in implementation/, the npm package @sandom/glint
+and the source of the Glint core, is licensed under the GNU Affero General Public License, version 3 or any
+later version, and DevBlanket AB also offers it under separate commercial
+license terms. See implementation/LICENSE and implementation/NOTICE. The
+Apache License of LICENSE and the CC BY 4.0 grant above do not apply to
+implementation/. The Glint core holds Sandom's renderer core, which Sandom
+publishes under the Apache License, Version 2.0, with its own notices.
+
+The clips test/fixtures/demo-first-frame.glint and
+test/fixtures/dashboard-motion.glint are output of the Sandom reference
+implementation and of the Glint implementation. They hold glyph data of the
+Sandom bundled fonts, which keep their own licenses (the sandom-fonts
+repository).
+
+The clip test/fixtures/wave.glint holds glyph data of Crimson Text 1.100,
+Copyright 2010 The Crimson Text Project Authors
+(https://github.com/googlefonts/Crimson). Crimson Text is licensed under the
+SIL Open Font License, Version 1.1. See docs/legal/OFL-1.1.txt.
+
+The name Glint and the Sandom names are not licensed by these grants.

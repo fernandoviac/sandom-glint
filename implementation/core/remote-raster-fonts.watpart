@@ -1,0 +1,647 @@
+  ;; The font files of the remote raster stream
+  ;; (docs/specifications/remote-raster-stream.md, "Font files"). A client
+  ;; draws the glyphs of a frame's text commands and never shapes text. The
+  ;; server therefore sends each font file as byte ranges at their file
+  ;; offsets: first the skeleton (the directory and the tables that are not
+  ;; glyph data), then the data of each glyph that a frame draws, before
+  ;; that frame. The client keeps a buffer of the whole file length; the
+  ;; bytes it never receives stay zero, and no reader reaches them.
+  ;;
+  ;; Glyph data: the glyph's 'glyf' record with its two 'loca' offsets and
+  ;; the records of its components, its 'gvar' variation data, its 'CFF '
+  ;; or 'CFF2' charstring, and its 'hmtx' and 'vmtx' metrics. The shaping
+  ;; tables ('GSUB', 'GPOS', 'GDEF', 'kern', 'kerx', 'morx', 'mort', 'JSTF',
+  ;; 'BASE', 'MATH', 'post', 'DSIG') and the color glyph tables ('COLR',
+  ;; 'CPAL', 'sbix', 'CBDT', 'CBLC', 'SVG ') are not sent: color glyphs go
+  ;; as Color glyph messages (remote-raster-color.watpart) and images. Every
+  ;; other table is sent whole.
+
+  ;; A font file record of the server's ledger (96 bytes).
+  (global $rrfFont i32 (i32.const 0))
+  (global $rrfBytes i32 (i32.const 4))
+  (global $rrfLength i32 (i32.const 8))
+  (global $rrfGlyphCount i32 (i32.const 12))
+  (global $rrfSent i32 (i32.const 16))
+  (global $rrfLocaOffset i32 (i32.const 20))
+  (global $rrfLocaLong i32 (i32.const 24))
+  (global $rrfGlyfOffset i32 (i32.const 28))
+  (global $rrfGlyfLength i32 (i32.const 32))
+  (global $rrfGvarOffset i32 (i32.const 36))
+  (global $rrfGvarLong i32 (i32.const 40))
+  (global $rrfGvarData i32 (i32.const 44))
+  (global $rrfGvarGlyphCount i32 (i32.const 48))
+  (global $rrfCharStringCount i32 (i32.const 52))
+  (global $rrfCharStringOffsetSize i32 (i32.const 56))
+  (global $rrfCharStringOffsets i32 (i32.const 60))
+  (global $rrfCharStringData i32 (i32.const 64))
+  (global $rrfHorizontalMetrics i32 (i32.const 68))
+  (global $rrfHorizontalLongCount i32 (i32.const 72))
+  (global $rrfVerticalMetrics i32 (i32.const 76))
+  (global $rrfVerticalLongCount i32 (i32.const 80))
+  (global $rrfRecordSize i32 (i32.const 96))
+
+  (func $rrfU16 (param $at i32) (result i32)
+    (i32.or (i32.shl (i32.load8_u (local.get $at)) (i32.const 8)) (i32.load8_u offset=1 (local.get $at))))
+  (func $rrfU32 (param $at i32) (result i32)
+    (i32.or (i32.shl (call $rrfU16 (local.get $at)) (i32.const 16)) (call $rrfU16 (i32.add (local.get $at) (i32.const 2)))))
+  ;; A big-endian offset of $size bytes (1 to 4).
+  (func $rrfOffset (param $at i32) (param $size i32) (result i32)
+    (local $value i32) (local $index i32)
+    (block $done (loop $bytes
+      (br_if $done (i32.ge_u (local.get $index) (local.get $size)))
+      (local.set $value (i32.or (i32.shl (local.get $value) (i32.const 8))
+        (i32.load8_u (i32.add (local.get $at) (local.get $index)))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $bytes)))
+    (local.get $value))
+
+  (func $rrfMalformed (param $state i32) (param $offset i32) (param $value i32) (result i32)
+    (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_FILE) (local.get $offset) (local.get $value)))
+
+  ;; Whether [$offset, $offset + $length) lies in the file of $record.
+  (func $rrfInside (param $record i32) (param $offset i32) (param $length i32) (result i32)
+    (i64.le_u (i64.add (i64.extend_i32_u (local.get $offset)) (i64.extend_i32_u (local.get $length)))
+      (i64.extend_i32_u (i32.load offset=8 (local.get $record)))))
+
+  ;; Appends the range [$offset, $offset + $length) of the file of $record
+  ;; to the pending payload: offset (u32), length (u32), bytes. Returns 1,
+  ;; or -1.
+  (func $rrfPutRange (param $state i32) (param $record i32) (param $offset i32) (param $length i32) (result i32)
+    (local $payload i32)
+    (if (i32.eqz (local.get $length)) (then (return (i32.const 1))))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $offset) (local.get $length)))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $offset) (local.get $length)))))
+    (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
+    (if (i32.eqz (i32.and (i32.and (call $remoteRasterPutU32 (local.get $payload) (local.get $offset))
+          (call $remoteRasterPutU32 (local.get $payload) (local.get $length)))
+        (call $remoteRasterPutBytes (local.get $payload)
+          (i32.add (i32.load offset=4 (local.get $record)) (local.get $offset)) (local.get $length))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i32.const 1))
+
+  ;; The end of the CFF INDEX at $at, whose count has $countSize bytes (2
+  ;; in 'CFF ', 4 in 'CFF2'), or 0 when it leaves the file.
+  (func $rrfIndexEnd (param $record i32) (param $at i32) (param $countSize i32) (result i32)
+    (local $file i32) (local $count i32) (local $size i32) (local $offsets i32)
+    (local.set $file (i32.load offset=4 (local.get $record)))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $at) (i32.add (local.get $countSize) (i32.const 1))))
+      (then (return (i32.const 0))))
+    (local.set $count (call $rrfOffset (i32.add (local.get $file) (local.get $at)) (local.get $countSize)))
+    (if (i32.eqz (local.get $count)) (then (return (i32.add (local.get $at) (local.get $countSize)))))
+    (local.set $size (i32.load8_u (i32.add (local.get $file) (i32.add (local.get $at) (local.get $countSize)))))
+    (if (i32.or (i32.eqz (local.get $size)) (i32.gt_u (local.get $size) (i32.const 4))) (then (return (i32.const 0))))
+    (local.set $offsets (i32.add (local.get $at) (i32.add (local.get $countSize) (i32.const 1))))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $offsets)
+        (i32.mul (i32.add (local.get $count) (i32.const 1)) (local.get $size))))
+      (then (return (i32.const 0))))
+    (i32.add (i32.sub (i32.add (local.get $offsets) (i32.mul (i32.add (local.get $count) (i32.const 1)) (local.get $size))) (i32.const 1))
+      (call $rrfOffset (i32.add (local.get $file)
+        (i32.add (local.get $offsets) (i32.mul (local.get $count) (local.get $size)))) (local.get $size))))
+
+  ;; The operand of the CharStrings operator (17) in the DICT at
+  ;; [$at, $end) of the file of $record, or -1.
+  (func $rrfDictCharStrings (param $record i32) (param $at i32) (param $end i32) (result i32)
+    (local $file i32) (local $byte i32) (local $operand i32) (local $nibbles i32)
+    (local.set $file (i32.load offset=4 (local.get $record)))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $at) (i32.sub (local.get $end) (local.get $at))))
+      (then (return (i32.const -1))))
+    (block $done (loop $tokens
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $byte (i32.load8_u (i32.add (local.get $file) (local.get $at))))
+      (local.set $at (i32.add (local.get $at) (i32.const 1)))
+      (if (i32.eq (local.get $byte) (i32.const 17)) (then (return (local.get $operand))))
+      (if (i32.eq (local.get $byte) (i32.const 12))
+        (then (local.set $at (i32.add (local.get $at) (i32.const 1))) (br $tokens)))
+      (br_if $tokens (i32.le_u (local.get $byte) (i32.const 27)))
+      (if (i32.eq (local.get $byte) (i32.const 28))
+        (then
+          (local.set $operand (i32.shr_s (i32.shl (call $rrfU16 (i32.add (local.get $file) (local.get $at))) (i32.const 16)) (i32.const 16)))
+          (local.set $at (i32.add (local.get $at) (i32.const 2)))
+          (br $tokens)))
+      (if (i32.eq (local.get $byte) (i32.const 29))
+        (then
+          (local.set $operand (call $rrfU32 (i32.add (local.get $file) (local.get $at))))
+          (local.set $at (i32.add (local.get $at) (i32.const 4)))
+          (br $tokens)))
+      (if (i32.eq (local.get $byte) (i32.const 30))
+        (then
+          ;; A real number: nibbles up to the 0xf nibble.
+          (block $realDone (loop $real
+            (br_if $realDone (i32.ge_u (local.get $at) (local.get $end)))
+            (local.set $nibbles (i32.load8_u (i32.add (local.get $file) (local.get $at))))
+            (local.set $at (i32.add (local.get $at) (i32.const 1)))
+            (br_if $realDone (i32.or (i32.eq (i32.and (local.get $nibbles) (i32.const 15)) (i32.const 15))
+              (i32.eq (i32.shr_u (local.get $nibbles) (i32.const 4)) (i32.const 15))))
+            (br $real)))
+          (br $tokens)))
+      (if (i32.le_u (local.get $byte) (i32.const 246))
+        (then (local.set $operand (i32.sub (local.get $byte) (i32.const 139))) (br $tokens)))
+      (if (i32.le_u (local.get $byte) (i32.const 250))
+        (then
+          (local.set $operand (i32.add (i32.add (i32.shl (i32.sub (local.get $byte) (i32.const 247)) (i32.const 8))
+            (i32.load8_u (i32.add (local.get $file) (local.get $at)))) (i32.const 108)))
+          (local.set $at (i32.add (local.get $at) (i32.const 1)))
+          (br $tokens)))
+      (if (i32.le_u (local.get $byte) (i32.const 254))
+        (then
+          (local.set $operand (i32.sub (i32.sub (i32.const 0) (i32.shl (i32.sub (local.get $byte) (i32.const 251)) (i32.const 8)))
+            (i32.add (i32.load8_u (i32.add (local.get $file) (local.get $at))) (i32.const 108))))
+          (local.set $at (i32.add (local.get $at) (i32.const 1)))
+          (br $tokens)))
+      (br $tokens)))
+    (i32.const -1))
+
+  ;; Records the CharStrings INDEX of the 'CFF ' ($cff2 0) or 'CFF2'
+  ;; ($cff2 1) table at [$table, $table + $length) and sends the table
+  ;; without the charstring data. Returns 1, or -1.
+  (func $rrfCompactFont (param $state i32) (param $record i32) (param $table i32) (param $length i32) (param $cff2 i32) (result i32)
+    (local $file i32) (local $at i32) (local $dict i32) (local $dictEnd i32) (local $charStrings i32)
+    (local $countSize i32) (local $count i32) (local $size i32) (local $offsets i32) (local $dataStart i32) (local $dataEnd i32)
+    (local $topSize i32)
+    (local.set $file (i32.load offset=4 (local.get $record)))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $table) (i32.const 5)))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $table) (local.get $length)))))
+    (local.set $countSize (select (i32.const 4) (i32.const 2) (local.get $cff2)))
+    (if (local.get $cff2)
+      (then
+        (local.set $dict (i32.add (local.get $table) (i32.load8_u offset=2 (i32.add (local.get $file) (local.get $table)))))
+        (local.set $dictEnd (i32.add (local.get $dict) (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $table) (i32.const 3)))))))
+      (else
+        ;; Header, Name INDEX, then the Top DICT INDEX: its first DICT.
+        (local.set $at (call $rrfIndexEnd (local.get $record)
+          (i32.add (local.get $table) (i32.load8_u offset=2 (i32.add (local.get $file) (local.get $table)))) (i32.const 2)))
+        (if (i32.eqz (local.get $at)) (then (return (call $rrfMalformed (local.get $state) (local.get $table) (i32.const 1)))))
+        (if (i32.eqz (call $rrfInside (local.get $record) (local.get $at) (i32.const 3)))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $at) (i32.const 2)))))
+        (local.set $count (call $rrfU16 (i32.add (local.get $file) (local.get $at))))
+        (local.set $topSize (i32.load8_u offset=2 (i32.add (local.get $file) (local.get $at))))
+        (if (i32.or (i32.eqz (local.get $count)) (i32.or (i32.eqz (local.get $topSize)) (i32.gt_u (local.get $topSize) (i32.const 4))))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $at) (i32.const 3)))))
+        (local.set $offsets (i32.add (local.get $at) (i32.const 3)))
+        (if (i32.eqz (call $rrfInside (local.get $record) (local.get $offsets) (i32.mul (i32.const 2) (local.get $topSize))))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $offsets) (i32.const 4)))))
+        (local.set $dataStart (i32.sub (i32.add (local.get $offsets)
+          (i32.mul (i32.add (local.get $count) (i32.const 1)) (local.get $topSize))) (i32.const 1)))
+        (local.set $dict (i32.add (local.get $dataStart)
+          (call $rrfOffset (i32.add (local.get $file) (local.get $offsets)) (local.get $topSize))))
+        (local.set $dictEnd (i32.add (local.get $dataStart)
+          (call $rrfOffset (i32.add (local.get $file) (i32.add (local.get $offsets) (local.get $topSize))) (local.get $topSize))))))
+    (local.set $charStrings (call $rrfDictCharStrings (local.get $record) (local.get $dict) (local.get $dictEnd)))
+    (if (i32.lt_s (local.get $charStrings) (i32.const 0))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $dict) (i32.const 17)))))
+    (local.set $at (i32.add (local.get $table) (local.get $charStrings)))
+    (local.set $dataEnd (call $rrfIndexEnd (local.get $record) (local.get $at) (local.get $countSize)))
+    (if (i32.or (i32.eqz (local.get $dataEnd))
+          (i32.gt_u (local.get $dataEnd) (i32.add (local.get $table) (local.get $length))))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $at) (local.get $charStrings)))))
+    (local.set $count (call $rrfOffset (i32.add (local.get $file) (local.get $at)) (local.get $countSize)))
+    (if (i32.eqz (local.get $count))
+      (then (return (call $rrfPutRange (local.get $state) (local.get $record) (local.get $table) (local.get $length)))))
+    (local.set $size (i32.load8_u (i32.add (local.get $file) (i32.add (local.get $at) (local.get $countSize)))))
+    (local.set $offsets (i32.add (local.get $at) (i32.add (local.get $countSize) (i32.const 1))))
+    (local.set $dataStart (i32.add (local.get $offsets) (i32.mul (i32.add (local.get $count) (i32.const 1)) (local.get $size))))
+    (i32.store offset=52 (local.get $record) (local.get $count))
+    (i32.store offset=56 (local.get $record) (local.get $size))
+    (i32.store offset=60 (local.get $record) (local.get $offsets))
+    (i32.store offset=64 (local.get $record) (i32.sub (local.get $dataStart) (i32.const 1)))
+    (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (local.get $table)
+        (i32.sub (local.get $dataStart) (local.get $table))) (i32.const 0))
+      (then (return (i32.const -1))))
+    (call $rrfPutRange (local.get $state) (local.get $record) (local.get $dataEnd)
+      (i32.sub (i32.add (local.get $table) (local.get $length)) (local.get $dataEnd))))
+
+  ;; Whether table $tag holds only shaping data, which a client never reads.
+  (func $rrfShapingTable (param $tag i32) (result i32)
+    (i32.or (i32.or (i32.or (i32.eq (local.get $tag) (i32.const 0x47535542)) ;; GSUB
+          (i32.eq (local.get $tag) (i32.const 0x47504f53))) ;; GPOS
+        (i32.or (i32.eq (local.get $tag) (i32.const 0x47444546)) ;; GDEF
+          (i32.eq (local.get $tag) (i32.const 0x6b65726e)))) ;; kern
+      (i32.or (i32.or (i32.or (i32.eq (local.get $tag) (i32.const 0x6b657278)) ;; kerx
+            (i32.eq (local.get $tag) (i32.const 0x6d6f7278))) ;; morx
+          (i32.or (i32.eq (local.get $tag) (i32.const 0x6d6f7274)) ;; mort
+            (i32.eq (local.get $tag) (i32.const 0x4a535446)))) ;; JSTF
+        (i32.or (i32.or (i32.eq (local.get $tag) (i32.const 0x42415345)) ;; BASE
+            (i32.eq (local.get $tag) (i32.const 0x4d415448))) ;; MATH
+          (i32.or (i32.eq (local.get $tag) (i32.const 0x706f7374)) ;; post
+            (i32.eq (local.get $tag) (i32.const 0x44534947))))))) ;; DSIG
+
+  ;; Whether table $tag holds color glyph data, which the server turns into
+  ;; Color glyph messages and images (remote-raster-color.watpart).
+  (func $rrfColorTable (param $tag i32) (result i32)
+    (i32.or (i32.or (i32.or (i32.eq (local.get $tag) (i32.const 0x434f4c52)) ;; COLR
+          (i32.eq (local.get $tag) (i32.const 0x4350414c))) ;; CPAL
+        (i32.or (i32.eq (local.get $tag) (i32.const 0x73626978)) ;; sbix
+          (i32.eq (local.get $tag) (i32.const 0x43424454)))) ;; CBDT
+      (i32.or (i32.eq (local.get $tag) (i32.const 0x43424c43)) ;; CBLC
+        (i32.eq (local.get $tag) (i32.const 0x53564720))))) ;; 'SVG '
+
+  ;; Server: a new font file record for engine font $font, which the
+  ;; connection sends as font $sent; its skeleton ranges go into the
+  ;; pending payload. Returns the record index, or -1.
+  (func $remoteRasterFontFileBegin (param $state i32) (param $font i32) (param $sent i32) (result i32)
+    (local $ledger i32) (local $record i32) (local $entry i32) (local $file i32) (local $directory i32)
+    (local $tables i32) (local $index i32) (local $tableRecord i32) (local $tag i32) (local $offset i32) (local $length i32)
+    (local $head i32) (local $maxp i32) (local $gvar i32) (local $bits i32) (local $faces i32) (local $count i32)
+    (local $hhea i32) (local $vhea i32)
+    (local.set $entry (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+      (i32.mul (local.get $font) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE))))
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFileLedger)))
+    (local.set $record (call $remoteRasterAppend (local.get $ledger) (global.get $rrfRecordSize)))
+    (if (i32.eqz (local.get $record)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (memory.fill (local.get $record) (i32.const 0) (global.get $rrfRecordSize))
+    (local.set $file (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES))))
+    (i32.store (local.get $record) (local.get $sent))
+    (i32.store offset=4 (local.get $record) (local.get $file))
+    (i32.store offset=8 (local.get $record) (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH))))
+    (if (i32.eqz (call $rrfInside (local.get $record) (i32.const 0) (i32.const 12)))
+      (then (return (call $rrfMalformed (local.get $state) (i32.const 0) (i32.load offset=8 (local.get $record))))))
+    ;; A collection: its header, then the directory of the engine's face.
+    (if (i32.eq (call $rrfU32 (local.get $file)) (i32.const 0x74746366))
+      (then
+        (local.set $faces (call $rrfU32 (i32.add (local.get $file) (i32.const 8))))
+        (local.set $index (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_FACE_INDEX))))
+        (if (i32.or (i32.ge_u (local.get $index) (local.get $faces))
+              (i32.eqz (call $rrfInside (local.get $record) (i32.const 12) (i32.mul (local.get $faces) (i32.const 4)))))
+          (then (return (call $rrfMalformed (local.get $state) (i32.const 8) (local.get $faces)))))
+        (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (i32.const 0)
+            (i32.add (i32.const 12) (i32.mul (local.get $faces) (i32.const 4)))) (i32.const 0))
+          (then (return (i32.const -1))))
+        (local.set $directory (call $rrfU32 (i32.add (local.get $file) (i32.add (i32.const 12) (i32.shl (local.get $index) (i32.const 2))))))))
+    (if (i32.eqz (call $rrfInside (local.get $record) (local.get $directory) (i32.const 12)))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $directory) (i32.const 12)))))
+    (local.set $tables (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $directory) (i32.const 4)))))
+    (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (local.get $directory)
+        (i32.add (i32.const 12) (i32.shl (local.get $tables) (i32.const 4)))) (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $index (i32.const 0))
+    (block $done (loop $records
+      (br_if $done (i32.ge_u (local.get $index) (local.get $tables)))
+      (local.set $tableRecord (i32.add (local.get $file) (i32.add (local.get $directory) (i32.add (i32.const 12) (i32.shl (local.get $index) (i32.const 4))))))
+      (local.set $tag (call $rrfU32 (local.get $tableRecord)))
+      (local.set $offset (call $rrfU32 (i32.add (local.get $tableRecord) (i32.const 8))))
+      (local.set $length (call $rrfU32 (i32.add (local.get $tableRecord) (i32.const 12))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (if (i32.eqz (call $rrfInside (local.get $record) (local.get $offset) (local.get $length)))
+        (then (return (call $rrfMalformed (local.get $state) (local.get $offset) (local.get $tag)))))
+      (if (i32.eq (local.get $tag) (i32.const 0x676c7966)) ;; glyf: glyph data only
+        (then
+          (i32.store offset=28 (local.get $record) (local.get $offset))
+          (i32.store offset=32 (local.get $record) (local.get $length))
+          (br $records)))
+      (if (i32.or (call $rrfShapingTable (local.get $tag)) (call $rrfColorTable (local.get $tag))) (then (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x43464620)) ;; 'CFF '
+        (then
+          (if (i32.lt_s (call $rrfCompactFont (local.get $state) (local.get $record) (local.get $offset) (local.get $length) (i32.const 0)) (i32.const 0))
+            (then (return (i32.const -1))))
+          (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x43464632)) ;; CFF2
+        (then
+          (if (i32.lt_s (call $rrfCompactFont (local.get $state) (local.get $record) (local.get $offset) (local.get $length) (i32.const 1)) (i32.const 0))
+            (then (return (i32.const -1))))
+          (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x67766172)) (then (local.set $gvar (local.get $offset)) (br $records)))
+      ;; loca, hmtx and vmtx: the entries of the glyphs sent.
+      (if (i32.eq (local.get $tag) (i32.const 0x6c6f6361)) (then (i32.store offset=20 (local.get $record) (local.get $offset)) (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x686d7478)) (then (i32.store offset=68 (local.get $record) (local.get $offset)) (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x766d7478)) (then (i32.store offset=76 (local.get $record) (local.get $offset)) (br $records)))
+      (if (i32.eq (local.get $tag) (i32.const 0x68686561)) (then (local.set $hhea (local.get $offset))))
+      (if (i32.eq (local.get $tag) (i32.const 0x76686561)) (then (local.set $vhea (local.get $offset))))
+      (if (i32.eq (local.get $tag) (i32.const 0x68656164)) (then (local.set $head (local.get $offset))))
+      (if (i32.eq (local.get $tag) (i32.const 0x6d617870)) (then (local.set $maxp (local.get $offset))))
+      (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (local.get $offset) (local.get $length)) (i32.const 0))
+        (then (return (i32.const -1))))
+      (br $records)))
+    ;; The count of long metrics of hmtx and vmtx, and the last long metric,
+    ;; whose advance every later glyph uses.
+    (if (i32.load offset=68 (local.get $record))
+      (then
+        (if (i32.or (i32.eqz (local.get $hhea)) (i32.eqz (call $rrfInside (local.get $record) (local.get $hhea) (i32.const 36))))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $hhea) (i32.const 0x68686561)))))
+        (i32.store offset=72 (local.get $record) (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $hhea) (i32.const 34)))))
+        (if (i32.load offset=72 (local.get $record))
+          (then (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+              (i32.add (i32.load offset=68 (local.get $record)) (i32.shl (i32.sub (i32.load offset=72 (local.get $record)) (i32.const 1)) (i32.const 2)))
+              (i32.const 4)) (i32.const 0))
+            (then (return (i32.const -1))))))))
+    (if (i32.load offset=76 (local.get $record))
+      (then
+        (if (i32.or (i32.eqz (local.get $vhea)) (i32.eqz (call $rrfInside (local.get $record) (local.get $vhea) (i32.const 36))))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $vhea) (i32.const 0x76686561)))))
+        (i32.store offset=80 (local.get $record) (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $vhea) (i32.const 34)))))
+        (if (i32.load offset=80 (local.get $record))
+          (then (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+              (i32.add (i32.load offset=76 (local.get $record)) (i32.shl (i32.sub (i32.load offset=80 (local.get $record)) (i32.const 1)) (i32.const 2)))
+              (i32.const 4)) (i32.const 0))
+            (then (return (i32.const -1))))))))
+    (if (i32.or (i32.eqz (local.get $maxp)) (i32.eqz (call $rrfInside (local.get $record) (local.get $maxp) (i32.const 6))))
+      (then (return (call $rrfMalformed (local.get $state) (local.get $maxp) (i32.const 0x6d617870)))))
+    (local.set $count (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $maxp) (i32.const 4)))))
+    (i32.store offset=12 (local.get $record) (local.get $count))
+    (if (i32.load offset=32 (local.get $record))
+      (then
+        (if (i32.or (i32.or (i32.eqz (local.get $head)) (i32.eqz (i32.load offset=20 (local.get $record))))
+              (i32.eqz (call $rrfInside (local.get $record) (local.get $head) (i32.const 54))))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $head) (i32.const 0x6c6f6361)))))
+        (i32.store offset=24 (local.get $record) (i32.ne (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $head) (i32.const 50)))) (i32.const 0)))
+        (if (i32.eqz (call $rrfInside (local.get $record) (i32.load offset=20 (local.get $record))
+            (i32.shl (i32.add (local.get $count) (i32.const 1)) (select (i32.const 2) (i32.const 1) (i32.load offset=24 (local.get $record))))))
+          (then (return (call $rrfMalformed (local.get $state) (i32.load offset=20 (local.get $record)) (local.get $count)))))))
+    (if (local.get $gvar)
+      (then
+        (if (i32.eqz (call $rrfInside (local.get $record) (local.get $gvar) (i32.const 20)))
+          (then (return (call $rrfMalformed (local.get $state) (local.get $gvar) (i32.const 0x67766172)))))
+        (i32.store offset=36 (local.get $record) (local.get $gvar))
+        (i32.store offset=40 (local.get $record) (i32.and (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 14)))) (i32.const 1)))
+        (i32.store offset=44 (local.get $record) (i32.add (local.get $gvar) (call $rrfU32 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 16))))))
+        (i32.store offset=48 (local.get $record) (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 12)))))
+        ;; The header and the offsets, then the shared tuples.
+        (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (local.get $gvar)
+            (i32.add (i32.const 20) (i32.shl (i32.add (i32.load offset=48 (local.get $record)) (i32.const 1))
+              (select (i32.const 2) (i32.const 1) (i32.load offset=40 (local.get $record)))))) (i32.const 0))
+          (then (return (i32.const -1))))
+        (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+            (i32.add (local.get $gvar) (call $rrfU32 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 8)))))
+            (i32.shl (i32.mul (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 4))))
+              (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $gvar) (i32.const 6))))) (i32.const 1))) (i32.const 0))
+          (then (return (i32.const -1))))))
+    (local.set $bits (call $tryAllocate (i32.add (i32.shr_u (local.get $count) (i32.const 3)) (i32.const 1))))
+    (if (i32.eqz (local.get $bits)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (memory.fill (local.get $bits) (i32.const 0) (i32.add (i32.shr_u (local.get $count) (i32.const 3)) (i32.const 1)))
+    (i32.store offset=16 (local.get $record) (local.get $bits))
+    (i32.sub (i32.div_u (i32.load offset=4 (local.get $ledger)) (global.get $rrfRecordSize)) (i32.const 1)))
+
+  ;; Records that engine font $font uses font file record $file.
+  (func $remoteRasterFontUsesFile (param $state i32) (param $font i32) (param $file i32) (result i32)
+    (local $map i32) (local $at i32)
+    (local.set $map (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontFiles)))
+    (if (i32.ne (i32.load offset=4 (local.get $map)) (i32.shl (local.get $font) (i32.const 2)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX)
+        (i32.shr_u (i32.load offset=4 (local.get $map)) (i32.const 2)) (local.get $font)))))
+    (local.set $at (call $remoteRasterAppend (local.get $map) (i32.const 4)))
+    (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i32.store (local.get $at) (local.get $file))
+    (i32.const 1))
+
+  ;; Server: the connection's font files are gone (a new client).
+  (func $remoteRasterFontFilesReset (param $state i32)
+    (local $ledger i32) (local $at i32) (local $end i32)
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFileLedger)))
+    (local.set $at (i32.load (local.get $ledger)))
+    (local.set $end (i32.add (local.get $at) (i32.load offset=4 (local.get $ledger))))
+    (block $done (loop $records
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (call $free (i32.load offset=16 (local.get $at)))
+      (local.set $at (i32.add (local.get $at) (global.get $rrfRecordSize)))
+      (br $records)))
+    (i32.store offset=4 (local.get $ledger) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontFiles)) (i32.const 0)))
+
+  ;; Adds the metric of $glyph in the hmtx or vmtx table at $table (0 for
+  ;; none) with $long long metrics. Returns 1, or -1.
+  (func $rrfMetric (param $state i32) (param $record i32) (param $table i32) (param $long i32) (param $glyph i32) (result i32)
+    (if (i32.eqz (local.get $table)) (then (return (i32.const 1))))
+    (if (i32.lt_u (local.get $glyph) (local.get $long))
+      (then (return (call $rrfPutRange (local.get $state) (local.get $record)
+        (i32.add (local.get $table) (i32.shl (local.get $glyph) (i32.const 2))) (i32.const 4)))))
+    (call $rrfPutRange (local.get $state) (local.get $record)
+      (i32.add (i32.add (local.get $table) (i32.shl (local.get $long) (i32.const 2)))
+        (i32.shl (i32.sub (local.get $glyph) (local.get $long)) (i32.const 1)))
+      (i32.const 2)))
+
+  ;; Adds the data of glyph $glyph of $record, and of each glyph it reads
+  ;; that the client lacks, to the pending payload. Returns 1, or -1.
+  (func $rrfAddGlyph (param $state i32) (param $record i32) (param $glyph i32) (result i32)
+    (local $work i32) (local $file i32) (local $bit i32) (local $start i32) (local $end i32) (local $at i32)
+    (local $flags i32) (local $long i32) (local $offsets i32) (local $size i32) (local $slot i32)
+    (local.set $work (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterGlyphWork)))
+    (local.set $file (i32.load offset=4 (local.get $record)))
+    (i32.store offset=4 (local.get $work) (i32.const 0))
+    (local.set $slot (call $remoteRasterAppend (local.get $work) (i32.const 4)))
+    (if (i32.eqz (local.get $slot)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (i32.store (local.get $slot) (local.get $glyph))
+    (block $done (loop $glyphs
+      (br_if $done (i32.eqz (i32.load offset=4 (local.get $work))))
+      (i32.store offset=4 (local.get $work) (i32.sub (i32.load offset=4 (local.get $work)) (i32.const 4)))
+      (local.set $glyph (i32.load (i32.add (i32.load (local.get $work)) (i32.load offset=4 (local.get $work)))))
+      (if (i32.ge_u (local.get $glyph) (i32.load offset=12 (local.get $record)))
+        (then (return (call $rrfMalformed (local.get $state) (local.get $glyph) (i32.load offset=12 (local.get $record))))))
+      (local.set $bit (i32.add (i32.load offset=16 (local.get $record)) (i32.shr_u (local.get $glyph) (i32.const 3))))
+      (br_if $glyphs (i32.and (i32.load8_u (local.get $bit)) (i32.shl (i32.const 1) (i32.and (local.get $glyph) (i32.const 7)))))
+      (i32.store8 (local.get $bit) (i32.or (i32.load8_u (local.get $bit)) (i32.shl (i32.const 1) (i32.and (local.get $glyph) (i32.const 7)))))
+      ;; 'loca': the glyph's two offsets.
+      (if (i32.and (i32.ne (i32.load offset=32 (local.get $record)) (i32.const 0)) (i32.ne (i32.load offset=20 (local.get $record)) (i32.const 0)))
+        (then
+          (local.set $size (select (i32.const 4) (i32.const 2) (i32.load offset=24 (local.get $record))))
+          (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+              (i32.add (i32.load offset=20 (local.get $record)) (i32.mul (local.get $glyph) (local.get $size)))
+              (i32.shl (local.get $size) (i32.const 1))) (i32.const 0))
+            (then (return (i32.const -1))))))
+      ;; 'hmtx' and 'vmtx': the glyph's long metric, or its side bearing
+      ;; after the long metrics.
+      (if (i32.lt_s (call $rrfMetric (local.get $state) (local.get $record) (i32.load offset=68 (local.get $record))
+          (i32.load offset=72 (local.get $record)) (local.get $glyph)) (i32.const 0))
+        (then (return (i32.const -1))))
+      (if (i32.lt_s (call $rrfMetric (local.get $state) (local.get $record) (i32.load offset=76 (local.get $record))
+          (i32.load offset=80 (local.get $record)) (local.get $glyph)) (i32.const 0))
+        (then (return (i32.const -1))))
+      ;; 'glyf': the record, and the glyphs of a composite.
+      (if (i32.load offset=32 (local.get $record))
+        (then
+          (local.set $long (i32.load offset=24 (local.get $record)))
+          (local.set $offsets (i32.add (local.get $file) (i32.load offset=20 (local.get $record))))
+          (if (local.get $long)
+            (then
+              (local.set $start (call $rrfU32 (i32.add (local.get $offsets) (i32.shl (local.get $glyph) (i32.const 2)))))
+              (local.set $end (call $rrfU32 (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $glyph) (i32.const 1)) (i32.const 2))))))
+            (else
+              (local.set $start (i32.shl (call $rrfU16 (i32.add (local.get $offsets) (i32.shl (local.get $glyph) (i32.const 1)))) (i32.const 1)))
+              (local.set $end (i32.shl (call $rrfU16 (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $glyph) (i32.const 1)) (i32.const 1)))) (i32.const 1)))))
+          (if (i32.or (i32.lt_u (local.get $end) (local.get $start)) (i32.gt_u (local.get $end) (i32.load offset=32 (local.get $record))))
+            (then (return (call $rrfMalformed (local.get $state) (local.get $glyph) (local.get $end)))))
+          (if (i32.gt_u (local.get $end) (local.get $start))
+            (then
+              (local.set $start (i32.add (local.get $start) (i32.load offset=28 (local.get $record))))
+              (local.set $end (i32.add (local.get $end) (i32.load offset=28 (local.get $record))))
+              (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record) (local.get $start)
+                  (i32.sub (local.get $end) (local.get $start))) (i32.const 0))
+                (then (return (i32.const -1))))
+              ;; A negative contour count: component records follow the
+              ;; 10-byte header.
+              (if (i32.and (i32.ge_u (i32.sub (local.get $end) (local.get $start)) (i32.const 10))
+                    (i32.ne (i32.and (call $rrfU16 (i32.add (local.get $file) (local.get $start))) (i32.const 0x8000)) (i32.const 0)))
+                (then
+                  (local.set $at (i32.add (local.get $start) (i32.const 10)))
+                  (block $components (loop $component
+                    (br_if $components (i32.gt_u (i32.add (local.get $at) (i32.const 4)) (local.get $end)))
+                    (local.set $flags (call $rrfU16 (i32.add (local.get $file) (local.get $at))))
+                    (local.set $slot (call $remoteRasterAppend (local.get $work) (i32.const 4)))
+                    (if (i32.eqz (local.get $slot)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+                    (i32.store (local.get $slot) (call $rrfU16 (i32.add (local.get $file) (i32.add (local.get $at) (i32.const 2)))))
+                    (local.set $at (i32.add (local.get $at)
+                      (i32.add (i32.const 4)
+                        (i32.add (select (i32.const 4) (i32.const 2) (i32.and (local.get $flags) (i32.const 1)))
+                          (select (i32.const 2)
+                            (select (i32.const 4) (select (i32.const 8) (i32.const 0) (i32.and (local.get $flags) (i32.const 0x80)))
+                              (i32.and (local.get $flags) (i32.const 0x40)))
+                            (i32.and (local.get $flags) (i32.const 8)))))))
+                    (br_if $component (i32.and (local.get $flags) (i32.const 0x20)))))))))))
+      ;; 'gvar': the glyph's variation data.
+      (if (i32.and (i32.ne (i32.load offset=36 (local.get $record)) (i32.const 0))
+            (i32.lt_u (local.get $glyph) (i32.load offset=48 (local.get $record))))
+        (then
+          (local.set $offsets (i32.add (local.get $file) (i32.add (i32.load offset=36 (local.get $record)) (i32.const 20))))
+          (if (i32.load offset=40 (local.get $record))
+            (then
+              (local.set $start (call $rrfU32 (i32.add (local.get $offsets) (i32.shl (local.get $glyph) (i32.const 2)))))
+              (local.set $end (call $rrfU32 (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $glyph) (i32.const 1)) (i32.const 2))))))
+            (else
+              (local.set $start (i32.shl (call $rrfU16 (i32.add (local.get $offsets) (i32.shl (local.get $glyph) (i32.const 1)))) (i32.const 1)))
+              (local.set $end (i32.shl (call $rrfU16 (i32.add (local.get $offsets) (i32.shl (i32.add (local.get $glyph) (i32.const 1)) (i32.const 1)))) (i32.const 1)))))
+          (if (i32.lt_u (local.get $end) (local.get $start))
+            (then (return (call $rrfMalformed (local.get $state) (local.get $glyph) (local.get $end)))))
+          (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+              (i32.add (i32.load offset=44 (local.get $record)) (local.get $start)) (i32.sub (local.get $end) (local.get $start))) (i32.const 0))
+            (then (return (i32.const -1))))))
+      ;; 'CFF ' or 'CFF2': the glyph's charstring.
+      (if (i32.lt_u (local.get $glyph) (i32.load offset=52 (local.get $record)))
+        (then
+          (local.set $size (i32.load offset=56 (local.get $record)))
+          (local.set $offsets (i32.add (local.get $file) (i32.load offset=60 (local.get $record))))
+          (local.set $start (call $rrfOffset (i32.add (local.get $offsets) (i32.mul (local.get $glyph) (local.get $size))) (local.get $size)))
+          (local.set $end (call $rrfOffset (i32.add (local.get $offsets) (i32.mul (i32.add (local.get $glyph) (i32.const 1)) (local.get $size))) (local.get $size)))
+          (if (i32.lt_u (local.get $end) (local.get $start))
+            (then (return (call $rrfMalformed (local.get $state) (local.get $glyph) (local.get $end)))))
+          (if (i32.lt_s (call $rrfPutRange (local.get $state) (local.get $record)
+              (i32.add (i32.load offset=64 (local.get $record)) (local.get $start)) (i32.sub (local.get $end) (local.get $start))) (i32.const 0))
+            (then (return (i32.const -1))))))
+      (br $glyphs)))
+    (i32.const 1))
+
+  ;; Server: the next font file whose glyphs in the pending frame's text
+  ;; commands the client lacks, with its Glyphs message pending (its
+  ;; payload is the glyph data ranges). Returns the engine font index that
+  ;; names the file, -1 when no file remains, -2 for an error.
+  (func (export "remote_raster_next_glyphs") (param $state i32) (result i32)
+    (local $ledger i32) (local $files i32) (local $file i32) (local $record i32) (local $map i32)
+    (local $commands i32) (local $commandsLength i32) (local $glyphStream i32) (local $offset i32) (local $size i32)
+    (local $command i32) (local $font i32) (local $count i32) (local $glyphs i32) (local $index i32) (local $id i32)
+    (local $slot i32)
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFileLedger)))
+    (local.set $map (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontFiles)))
+    (local.set $files (i32.div_u (i32.load offset=4 (local.get $ledger)) (global.get $rrfRecordSize)))
+    (local.set $slot (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)))
+    (local.set $commands (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $commandsLength (i32.load offset=4 (local.get $commands)))
+    (local.set $commands (i32.load (local.get $commands)))
+    (local.set $glyphStream (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS)))
+    (local.set $file (i32.load (i32.add (local.get $state) (global.get $remoteRasterFileCursor))))
+    (block $none (loop $fileLoop
+      (br_if $none (i32.ge_u (local.get $file) (local.get $files)))
+      (local.set $record (i32.add (i32.load (local.get $ledger)) (i32.mul (local.get $file) (global.get $rrfRecordSize))))
+      (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_GLYPHS))
+      (local.set $offset (i32.const 0))
+      (block $scanned (loop $scan
+        (br_if $scanned (i32.ge_u (local.get $offset) (local.get $commandsLength)))
+        (local.set $command (i32.add (local.get $commands) (local.get $offset)))
+        (local.set $size (call $renderer_engine_rasterCommandSize (local.get $command) (i32.sub (local.get $commandsLength) (local.get $offset))))
+        (if (i32.eqz (local.get $size))
+          (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
+            (i32.load8_u (local.get $command)))) (return (i32.const -2))))
+        (local.set $offset (i32.add (local.get $offset) (local.get $size)))
+        ;; A color glyph cache slot: the glyphs its program clips with
+        ;; (remote-raster-color.watpart).
+        (if (i32.ge_s (call $rrcCommandSlot (local.get $command)) (i32.const 0))
+          (then
+            (if (i32.lt_s (call $rrcAddSlotGlyphs (local.get $state) (local.get $record) (local.get $file)
+                  (call $rrcCommandSlot (local.get $command))) (i32.const 0))
+              (then (return (i32.const -2))))
+            (br $scan)))
+        (br_if $scan (i32.ne (i32.load8_u (local.get $command)) (global.get $renderer_engine_CMD_TEXT)))
+        (local.set $font (call $remoteRasterConnectionFont (local.get $state)
+          (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT)))))
+        (if (i32.or (i32.lt_s (local.get $font) (i32.const 0)) (i32.ge_u (i32.shl (local.get $font) (i32.const 2)) (i32.load offset=4 (local.get $map))))
+          (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX)
+            (i32.shr_u (i32.load offset=4 (local.get $map)) (i32.const 2))
+            (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT))))) (return (i32.const -2))))
+        (br_if $scan (i32.ne (i32.load (i32.add (i32.load (local.get $map)) (i32.shl (local.get $font) (i32.const 2)))) (local.get $file)))
+        (local.set $count (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GCOUNT))))
+        (local.set $glyphs (i32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GOFF))))
+        (if (i64.gt_u (i64.add (i64.extend_i32_u (local.get $glyphs))
+              (i64.mul (i64.extend_i32_u (local.get $count)) (i64.extend_i32_u (global.get $renderer_engine_GLYPH_ENTRY_SIZE))))
+            (i64.extend_i32_u (i32.load offset=4 (local.get $glyphStream))))
+          (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (i32.sub (local.get $offset) (local.get $size))
+            (local.get $glyphs))) (return (i32.const -2))))
+        (local.set $glyphs (i32.add (i32.load (local.get $glyphStream)) (local.get $glyphs)))
+        (local.set $index (i32.const 0))
+        (block $runDone (loop $run
+          (br_if $runDone (i32.ge_u (local.get $index) (local.get $count)))
+          (local.set $id (i32.load16_u (i32.add (i32.add (local.get $glyphs) (i32.mul (local.get $index) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+            (global.get $renderer_engine_GLYPH_OFFSET_ID))))
+          (local.set $index (i32.add (local.get $index) (i32.const 1)))
+          (br_if $run (i32.eq (local.get $id) (global.get $renderer_engine_GLYPH_ID_INVISIBLE)))
+          (if (i32.lt_s (call $rrfAddGlyph (local.get $state) (local.get $record) (local.get $id)) (i32.const 0))
+            (then (return (i32.const -2))))
+          (br $run)))
+        (br $scan)))
+      (local.set $file (i32.add (local.get $file) (i32.const 1)))
+      (i32.store (i32.add (local.get $state) (global.get $remoteRasterFileCursor)) (local.get $file))
+      (br_if $fileLoop (i32.eqz (i32.load offset=4 (call $remoteRasterPayloadSpan (local.get $state)))))
+      (if (i32.eqz (call $remoteRasterPutU32 (call $remoteRasterHeaderSpan (local.get $state)) (i32.load (local.get $record))))
+        (then (drop (call $remoteRasterAllocationFailure (local.get $state))) (return (i32.const -2))))
+      (return (i32.load (local.get $record)))))
+    (i32.const -1))
+
+  ;; Client: writes the ranges of the received payload into the file of
+  ;; $length bytes at $bytes. Returns 1, or -1.
+  (func $remoteRasterApplyRanges (param $state i32) (param $bytes i32) (param $length i32) (result i32)
+    (local $payload i32) (local $at i32) (local $end i32) (local $offset i32) (local $size i32)
+    (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
+    (local.set $at (i32.load (local.get $payload)))
+    (local.set $end (i32.add (local.get $at) (i32.load offset=4 (local.get $payload))))
+    (block $done (loop $ranges
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (if (i32.gt_u (i32.add (local.get $at) (i32.const 8)) (local.get $end))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY)
+          (i32.sub (local.get $at) (i32.load (local.get $payload))) (i32.load offset=4 (local.get $payload))))))
+      (local.set $offset (i32.load align=1 (local.get $at)))
+      (local.set $size (i32.load offset=4 align=1 (local.get $at)))
+      (local.set $at (i32.add (local.get $at) (i32.const 8)))
+      (if (i64.gt_u (i64.add (i64.extend_i32_u (local.get $at)) (i64.extend_i32_u (local.get $size))) (i64.extend_i32_u (local.get $end)))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY)
+          (i32.sub (local.get $at) (i32.load (local.get $payload))) (local.get $size)))))
+      (if (i64.gt_u (i64.add (i64.extend_i32_u (local.get $offset)) (i64.extend_i32_u (local.get $size))) (i64.extend_i32_u (local.get $length)))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_FILE) (local.get $offset) (local.get $size)))))
+      (memory.copy (i32.add (local.get $bytes) (local.get $offset)) (local.get $at) (local.get $size))
+      (local.set $at (i32.add (local.get $at) (local.get $size)))
+      (br $ranges)))
+    (i32.const 1))
+
+  ;; Client: renews the content hash of each font on the file of $length
+  ;; bytes at $bytes, after ranges joined the file in place.
+  (func $remoteRasterRenewFileHash (param $bytes i32) (param $length i32)
+    (local $hash i32) (local $index i32) (local $entry i32)
+    (local.set $hash (call $renderer_engine_fontBytesHash (local.get $bytes) (local.get $length)))
+    (block $done (loop $fonts
+      (br_if $done (i32.ge_u (local.get $index) (global.get $renderer_engine_fontTableCount)))
+      (local.set $entry (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+        (i32.mul (local.get $index) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE))))
+      (if (i32.eq (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES))) (local.get $bytes))
+        (then (i32.store (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_HASH)) (local.get $hash))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $fonts))))
+
+  ;; Client: applies a Glyphs message to the file of the font it names, in
+  ;; place, and renews the content hash of each font on that file.
+  (func $remoteRasterInstallGlyphs (param $state i32) (result i32)
+    (local $font i32) (local $entry i32) (local $bytes i32) (local $length i32)
+    (local.set $font (call $remoteRasterClientFont (local.get $state)
+      (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 0))) (i32.const -1)))
+    (if (i32.lt_s (local.get $font) (i32.const 0)) (then (return (i32.const -1))))
+    (local.set $entry (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+      (i32.mul (local.get $font) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE))))
+    (local.set $bytes (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES))))
+    (local.set $length (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH))))
+    (if (i32.lt_s (call $remoteRasterApplyRanges (local.get $state) (local.get $bytes) (local.get $length)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (call $remoteRasterRenewFileHash (local.get $bytes) (local.get $length))
+    (i32.const 1))

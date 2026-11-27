@@ -1,0 +1,809 @@
+  ;; Inspection of Glint clips and frames (sandom-glint
+  ;; plans/PLAN-glint-player-and-editor.md, "Inspection records"). A host
+  ;; that shows a clip asks for rows: the records of the clip, the records
+  ;; of the six streams of the frame that a client endpoint received last,
+  ;; with the byte span of each and the resources that it reads, and the
+  ;; Resource records that define the connection at the reader's cursor.
+  ;; The rows name each record layout by its number in the inspection
+  ;; table; the table gives the name, the size and the fields of each
+  ;; layout (docs/streams.md), so that the host reads each field from the
+  ;; stream bytes without a layout of its own.
+  ;;
+  ;; The inspection table, in order:
+  ;; - the layout count (u8), then for each layout its size (u8), its field
+  ;;   count (u8), its name length (u8) and name, then for each field its
+  ;;   offset (u8), its type (u8: 1 u8, 2 u16, 3 u32, 4 f32, 5 f64), its
+  ;;   element count (u8: 0 a single value, n an array of n) and its name
+  ;;   length (u8) and name;
+  ;; - the member count (u8), then for each member 1 when the member is a
+  ;;   list (u8), its name length (u8) and name;
+  ;; - the message kind count (u8), then the name length (u8) and the name
+  ;;   of each message kind from 1;
+  ;; - the clip record kind count (u8), then the name length (u8) and the
+  ;;   name of each clip record kind from 1.
+  (data $glintInspectTableData
+    "\23"
+    "\18\01\09transform" "\00\04\06\06matrix"
+    "\94\11\04rect" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\0cborderStyles" "\04\04\00\01x" "\08\04\00\01y"
+      "\0c\04\00\05width" "\10\04\00\06height" "\14\04\04\04fill" "\24\04\04\0eborderTopColor" "\34\04\04\10borderRightColor"
+      "\44\04\04\11borderBottomColor" "\54\04\04\0fborderLeftColor" "\64\04\00\09borderTop" "\68\04\00\0bborderRight"
+      "\6c\04\00\0cborderBottom" "\70\04\00\0aborderLeft" "\74\04\08\05radii"
+    "\28\07\08gradient" "\00\01\00\04kind" "\01\01\00\09stopCount" "\02\01\00\05flags" "\03\01\00\0dinterpolation"
+      "\04\03\00\09stopIndex" "\08\04\04\08geometry" "\18\04\04\06origin"
+    "\38\0f\04text" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\0aglyphCount" "\04\03\00\0bglyphOffset" "\08\04\00\01x"
+      "\0c\04\00\01y" "\10\04\00\08fontSize" "\14\04\00\08baseline" "\18\04\04\05color" "\28\04\00\0bopticalSize"
+      "\2c\02\00\0aunitsPerEm" "\2e\02\00\04font" "\30\02\00\06weight" "\32\02\00\0cvariationKey" "\34\01\00\05style"
+    "\18\03\0btext-shadow" "\00\04\04\05color" "\10\04\00\07offsetX" "\14\04\00\07offsetY"
+    "\28\0a\05image" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\05image" "\04\04\00\01x" "\08\04\00\01y"
+      "\0c\04\00\05width" "\10\04\00\06height" "\14\04\04\06source" "\24\01\00\04kind" "\25\01\03\08reserved"
+    "\0c\05\0bcolor-glyph" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\04slot" "\04\04\00\01x" "\08\04\00\01y"
+    "\28\0a\08svg-path" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\04path" "\04\04\00\01x" "\08\04\00\01y"
+      "\0c\04\00\05width" "\10\04\00\06height" "\14\04\04\05color" "\24\01\00\04kind" "\25\01\03\08reserved"
+    "\48\09\0abox-shadow" "\00\01\00\06opcode" "\01\01\00\05flags" "\04\04\00\01x" "\08\04\00\01y" "\0c\04\00\05width"
+      "\10\04\00\06height" "\14\04\08\05radii" "\34\04\04\05color" "\44\04\00\09blurSigma"
+    "\30\02\15box-shadow-border-box" "\00\04\04\03box" "\10\04\08\05radii"
+    "\50\08\0aclip-entry" "\00\01\00\05flags" "\04\04\00\01x" "\08\04\00\01y" "\0c\04\00\05width" "\10\04\00\06height"
+      "\14\04\08\05radii" "\34\04\06\06affine" "\4c\02\00\0fscrollReference"
+    "\50\0c\14clip-path-mask-entry" "\00\01\00\05flags" "\04\04\00\01x" "\08\04\00\01y" "\0c\04\00\05width"
+      "\10\04\00\06height" "\14\03\00\04path" "\18\04\00\09pathScale" "\1c\04\04\07pathBox" "\2c\01\00\08pathKind"
+      "\2d\01\07\08reserved" "\34\04\06\06affine" "\4c\02\00\0fscrollReference"
+    "\04\02\09push-clip" "\00\01\00\06opcode" "\02\02\00\0aentryCount"
+    "\04\01\08pop-clip" "\00\01\00\06opcode"
+    "\54\02\0efilter-segment" "\00\01\00\04kind" "\04\04\14\06values"
+    "\18\05\0apush-group" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\0csegmentCount" "\04\01\00\09composite"
+      "\14\04\00\05alpha"
+    "\04\01\09pop-group" "\00\01\00\06opcode"
+    "\08\02\14push-backdrop-filter" "\00\01\00\06opcode" "\02\02\00\0csegmentCount"
+    "\04\01\13pop-backdrop-filter" "\00\01\00\06opcode"
+    "\04\01\09push-mask" "\00\01\00\06opcode"
+    "\04\03\0fpush-mask-layer" "\00\01\00\06opcode" "\01\01\00\04mode" "\02\01\00\09composite"
+    "\04\01\0epop-mask-layer" "\00\01\00\06opcode"
+    "\04\01\0fpush-background" "\00\01\00\06opcode"
+    "\04\02\10push-blend-layer" "\00\01\00\06opcode" "\01\01\00\04mode"
+    "\04\01\0fpop-blend-layer" "\00\01\00\06opcode"
+    "\04\01\0epop-background" "\00\01\00\06opcode"
+    "\08\02\0aset-scroll" "\00\01\00\06opcode" "\02\02\00\0fscrollReference"
+    "\08\02\09scrollbar" "\00\01\00\06opcode" "\04\03\00\05group"
+    "\0e\04\05glyph" "\00\02\00\05glyph" "\02\04\00\04penX" "\06\04\00\04inkX" "\0a\04\00\04inkY"
+    "\08\02\0cscroll-entry" "\00\04\00\01x" "\04\04\00\01y"
+    "\1c\04\0dgradient-stop" "\00\04\00\08position" "\04\04\04\05color" "\14\03\00\07missing" "\18\04\00\06length"
+    "\28\07\0dscrollbar-row" "\00\03\00\05group" "\04\04\00\01x" "\08\04\00\01y" "\0c\04\00\05width" "\10\04\00\06height"
+      "\14\04\04\05color" "\24\04\00\06radius"
+    "\04\01\0erequest-header" "\00\03\00\05count"
+    "\14\08\0dglyph-request" "\00\02\00\04font" "\02\02\00\06weight" "\04\04\00\0bopticalSize" "\08\04\00\08fontSize"
+      "\0c\02\00\05glyph" "\0e\02\00\04kind" "\10\02\00\0cvariationKey" "\12\02\00\08reserved"
+    "\14\06\0cpath-request" "\00\03\00\04path" "\04\05\00\0ascreenSize" "\0c\02\00\08coverage" "\0e\02\00\04kind"
+      "\10\01\00\08pathKind" "\11\01\03\08reserved"
+    "\06"
+    "\01\07entries" "\01\08segments" "\00\09transform" "\00\08gradient" "\00\06shadow" "\00\09borderBox"
+    "\11"
+    "\05Hello" "\0dConfiguration" "\04Font" "\05Image" "\0dImage release" "\04Path" "\08Keyframe" "\05Delta"
+    "\0bAcknowledge" "\05Input" "\04Size" "\0eDocument state" "\06Glyphs" "\0bColor glyph" "\0cTake control" "\04Role"
+    "\09Variation"
+    "\06"
+    "\06Header" "\08Resource" "\05Frame" "\05Index" "\07Segment" "\08Hotspots")
+  (global $GLINT_INSPECT_TABLE_LENGTH i32 (i32.const 2387))
+  (global $glintInspectTable (mut i32) (i32.const 0))
+
+  ;; The layouts of the table, by number.
+  (global $GLINT_INSPECT_LAYOUT_TRANSFORM i32 (i32.const 0))
+  (global $GLINT_INSPECT_LAYOUT_RECT i32 (i32.const 1))
+  (global $GLINT_INSPECT_LAYOUT_GRADIENT i32 (i32.const 2))
+  (global $GLINT_INSPECT_LAYOUT_TEXT i32 (i32.const 3))
+  (global $GLINT_INSPECT_LAYOUT_TEXT_SHADOW i32 (i32.const 4))
+  (global $GLINT_INSPECT_LAYOUT_IMAGE i32 (i32.const 5))
+  (global $GLINT_INSPECT_LAYOUT_COLOR_GLYPH i32 (i32.const 6))
+  (global $GLINT_INSPECT_LAYOUT_SVG_PATH i32 (i32.const 7))
+  (global $GLINT_INSPECT_LAYOUT_BOX_SHADOW i32 (i32.const 8))
+  (global $GLINT_INSPECT_LAYOUT_BOX_SHADOW_BORDER_BOX i32 (i32.const 9))
+  (global $GLINT_INSPECT_LAYOUT_CLIP_ENTRY i32 (i32.const 10))
+  (global $GLINT_INSPECT_LAYOUT_CLIP_PATH_MASK_ENTRY i32 (i32.const 11))
+  (global $GLINT_INSPECT_LAYOUT_PUSH_CLIP i32 (i32.const 12))
+  (global $GLINT_INSPECT_LAYOUT_FILTER_SEGMENT i32 (i32.const 14))
+  (global $GLINT_INSPECT_LAYOUT_PUSH_GROUP i32 (i32.const 15))
+  (global $GLINT_INSPECT_LAYOUT_SET_SCROLL i32 (i32.const 26))
+  (global $GLINT_INSPECT_LAYOUT_SCROLLBAR i32 (i32.const 27))
+  (global $GLINT_INSPECT_LAYOUT_GLYPH i32 (i32.const 28))
+  (global $GLINT_INSPECT_LAYOUT_SCROLL_ENTRY i32 (i32.const 29))
+  (global $GLINT_INSPECT_LAYOUT_GRADIENT_STOP i32 (i32.const 30))
+  (global $GLINT_INSPECT_LAYOUT_SCROLLBAR_ROW i32 (i32.const 31))
+  (global $GLINT_INSPECT_LAYOUT_REQUEST_HEADER i32 (i32.const 32))
+  (global $GLINT_INSPECT_LAYOUT_GLYPH_REQUEST i32 (i32.const 33))
+  (global $GLINT_INSPECT_LAYOUT_PATH_REQUEST i32 (i32.const 34))
+  ;; The members of a record that hold other records, by number.
+  (global $GLINT_INSPECT_MEMBER_ENTRIES i32 (i32.const 0))
+  (global $GLINT_INSPECT_MEMBER_SEGMENTS i32 (i32.const 1))
+  (global $GLINT_INSPECT_MEMBER_TRANSFORM i32 (i32.const 2))
+  (global $GLINT_INSPECT_MEMBER_GRADIENT i32 (i32.const 3))
+  (global $GLINT_INSPECT_MEMBER_SHADOW i32 (i32.const 4))
+  (global $GLINT_INSPECT_MEMBER_BORDER_BOX i32 (i32.const 5))
+
+  ;; A frame row is 32 bytes: its kind (u8 at 0), its stream (u8 at 1),
+  ;; then by kind:
+  ;; - a record of a stream: its layout (u16 at 2), its byte offset in the
+  ;;   stream (u32 at 12), its length (u32 at 16), its origin (u32 at 20)
+  ;;   and, for a record that a Delta copies whole from its base frame, its
+  ;;   byte offset in the base frame's stream (i32 at 24; else -1);
+  ;; - a member record, which belongs to the record of row (u32 at 8): its
+  ;;   layout, its member (u16 at 4), its offset, its length, its origin and
+  ;;   its offset in the base frame;
+  ;; - a reference of the record of row (u32 at 8) to a resource or to the
+  ;;   records of another stream: its space (u16 at 2), the kind in that
+  ;;   space (u16 at 4: the image kind, the path kind, else 0), the first
+  ;;   index (u32 at 20), the count (u32 at 24) and the clip offset of the
+  ;;   Resource record that defines it (i32 at 28; -1 for a reference
+  ;;   within the frame, or when no Resource record before the frame
+  ;;   defines it);
+  ;; - an operation of a Delta, in the order of the Delta: its kind (u16
+  ;;   at 2), the offset (u32 at 12) and the length (u32 at 16) of the
+  ;;   bytes that it writes in the stream, and the offset of their source
+  ;;   (u32 at 20): in the base frame's stream for a copy, in the Delta's
+  ;;   payload for an insert.
+  (global $GLINT_INSPECT_ROW_SIZE i32 (i32.const 32))
+  (global $GLINT_INSPECT_ROW_RECORD i32 (i32.const 1))
+  (global $GLINT_INSPECT_ROW_MEMBER i32 (i32.const 2))
+  (global $GLINT_INSPECT_ROW_REFERENCE i32 (i32.const 3))
+  (global $GLINT_INSPECT_ROW_OPERATION i32 (i32.const 4))
+  ;; The origin of a record: the message of its frame sent each of its
+  ;; bytes (a Keyframe, or the inserts of a Delta), the Delta copied each
+  ;; byte from the base frame, or both.
+  (global $GLINT_INSPECT_ORIGIN_SENT i32 (i32.const 1))
+  (global $GLINT_INSPECT_ORIGIN_COPIED i32 (i32.const 2))
+  (global $GLINT_INSPECT_ORIGIN_MIXED i32 (i32.const 3))
+  ;; The kinds of an operation of a Delta.
+  (global $GLINT_INSPECT_OPERATION_COPY i32 (i32.const 1))
+  (global $GLINT_INSPECT_OPERATION_INSERT i32 (i32.const 2))
+  ;; An operation of the frame in inspection: 16 bytes, its stream (u8 at
+  ;; 0), its kind (u8 at 1), the offset (u32 at 4) and the length (u32 at
+  ;; 8) of the bytes it writes, and the offset of their source (u32 at 12).
+  (global $glintInspectOperationSize i32 (i32.const 16))
+  ;; The spaces of a reference.
+  (global $GLINT_INSPECT_SPACE_FONT i32 (i32.const 1))
+  (global $GLINT_INSPECT_SPACE_IMAGE i32 (i32.const 2))
+  (global $GLINT_INSPECT_SPACE_PATH i32 (i32.const 3))
+  (global $GLINT_INSPECT_SPACE_COLOR_GLYPH i32 (i32.const 4))
+  (global $GLINT_INSPECT_SPACE_VARIATION i32 (i32.const 5))
+  (global $GLINT_INSPECT_SPACE_SCROLL_ENTRY i32 (i32.const 6))
+  (global $GLINT_INSPECT_SPACE_GRADIENT_STOPS i32 (i32.const 7))
+  (global $GLINT_INSPECT_SPACE_GLYPH_ENTRIES i32 (i32.const 8))
+  ;; A clip row is 32 bytes: the record kind (u8 at 0), the kind of its
+  ;; message (u8 at 1; 0 for a record without one), the record's offset
+  ;; (u32 at 4) and length (u32 at 8), the offset (u32 at 12) and the
+  ;; length (u32 at 16) of its message in the clip, its resource key (i32
+  ;; at 20; -1 for none, $remoteRasterClipResourceKey) and its
+  ;; presentation time (f64 at 24; NaN for a record without one).
+
+  ;; The table, copied to memory once. Returns its address, or 0.
+  (func $glintInspectTablePointer (result i32)
+    (local $pointer i32)
+    (if (i32.eqz (global.get $glintInspectTable))
+      (then
+        (local.set $pointer (call $tryAllocate (global.get $GLINT_INSPECT_TABLE_LENGTH)))
+        (if (i32.eqz (local.get $pointer)) (then (return (i32.const 0))))
+        (memory.init $glintInspectTableData (local.get $pointer) (i32.const 0) (global.get $GLINT_INSPECT_TABLE_LENGTH))
+        (global.set $glintInspectTable (local.get $pointer))))
+    (global.get $glintInspectTable))
+  (func (export "remote_raster_inspect_table_pointer") (result i32)
+    (call $glintInspectTablePointer))
+  (func (export "remote_raster_inspect_table_length") (result i32)
+    (global.get $GLINT_INSPECT_TABLE_LENGTH))
+
+  ;; The rows that the last inspection wrote.
+  (func $glintInspectRows (param $clip i32) (result i32)
+    (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipInspectRows)))
+  (func (export "remote_raster_inspect_rows_pointer") (param $clip i32) (result i32)
+    (i32.load (call $glintInspectRows (local.get $clip))))
+  (func (export "remote_raster_inspect_rows_length") (param $clip i32) (result i32)
+    (i32.load offset=4 (call $glintInspectRows (local.get $clip))))
+
+  ;; Appends a zeroed row. Returns its address, or 0 with error 9.
+  (func $glintInspectAppend (param $clip i32) (result i32)
+    (local $at i32)
+    (local.set $at (call $remoteRasterAppend (call $glintInspectRows (local.get $clip)) (global.get $GLINT_INSPECT_ROW_SIZE)))
+    (if (i32.eqz (local.get $at))
+      (then
+        (drop (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0)
+          (global.get $GLINT_INSPECT_ROW_SIZE)))
+        (return (i32.const 0))))
+    (memory.fill (local.get $at) (i32.const 0) (global.get $GLINT_INSPECT_ROW_SIZE))
+    (local.get $at))
+
+  ;; The number of the last row.
+  (func $glintInspectLastRow (param $clip i32) (result i32)
+    (i32.sub (i32.div_u (i32.load offset=4 (call $glintInspectRows (local.get $clip))) (global.get $GLINT_INSPECT_ROW_SIZE))
+      (i32.const 1)))
+
+  ;; The operations of the frame in inspection.
+  (func $glintInspectOperations (param $clip i32) (result i32)
+    (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipInspectOperations)))
+
+  ;; Reads the operations of the Delta that the client endpoint $state
+  ;; applied last into the operations of the clip; none for a Keyframe.
+  ;; The endpoint checked the operations when it applied them. Returns 1,
+  ;; or 0 with error 9.
+  (func $glintInspectReadOperations (param $clip i32) (param $state i32) (result i32)
+    (local $span i32) (local $payload i32) (local $start i32) (local $cursor i32) (local $end i32) (local $operation i32)
+    (local $read i64) (local $source i32) (local $length i32) (local $at i32) (local $stream i32) (local $written i32)
+    (local $written0 i32) (local $written1 i32) (local $written2 i32) (local $written3 i32) (local $written4 i32) (local $written5 i32)
+    (local.set $span (call $glintInspectOperations (local.get $clip)))
+    (i32.store offset=4 (local.get $span) (i32.const 0))
+    (if (i32.ne (i32.load (i32.add (local.get $state) (global.get $remoteRasterReceivedKind))) (global.get $REMOTE_RASTER_KIND_DELTA))
+      (then (return (i32.const 1))))
+    (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
+    (local.set $start (i32.load (local.get $payload)))
+    (local.set $cursor (local.get $start))
+    (local.set $end (i32.add (local.get $start) (i32.load offset=4 (local.get $payload))))
+    (block $done (loop $operations
+      (br_if $done (i32.ge_u (local.get $cursor) (local.get $end)))
+      (local.set $operation (i32.load8_u (local.get $cursor)))
+      (local.set $cursor (i32.add (local.get $cursor) (i32.const 1)))
+      (br_if $done (i32.eq (local.get $operation) (global.get $REMOTE_RASTER_OPERATION_END)))
+      (local.set $stream (i32.and (local.get $operation) (i32.const 7)))
+      (local.set $read (call $remoteRasterReadVarint (local.get $state) (local.get $cursor) (local.get $end)))
+      (local.set $cursor (i32.add (local.get $cursor) (i32.wrap_i64 (local.get $read))))
+      (if (i32.lt_u (local.get $operation) (global.get $REMOTE_RASTER_OPERATION_INSERT))
+        (then
+          (local.set $source (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+          (local.set $read (call $remoteRasterReadVarint (local.get $state) (local.get $cursor) (local.get $end)))
+          (local.set $cursor (i32.add (local.get $cursor) (i32.wrap_i64 (local.get $read))))
+          (local.set $length (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32)))))
+        (else
+          (local.set $length (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+          (local.set $source (i32.sub (local.get $cursor) (local.get $start)))
+          (local.set $cursor (i32.add (local.get $cursor) (local.get $length)))))
+      (local.set $at (call $remoteRasterAppend (local.get $span) (global.get $glintInspectOperationSize)))
+      (if (i32.eqz (local.get $at))
+        (then (drop (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0)
+          (global.get $glintInspectOperationSize))) (return (i32.const 0))))
+      ;; The bytes that the operations wrote in each stream so far: the
+      ;; offset where this operation writes.
+      (local.set $written (select (local.get $written0) (select (local.get $written1) (select (local.get $written2)
+        (select (local.get $written3) (select (local.get $written4) (local.get $written5)
+          (i32.eq (local.get $stream) (i32.const 4))) (i32.eq (local.get $stream) (i32.const 3)))
+        (i32.eq (local.get $stream) (i32.const 2))) (i32.eq (local.get $stream) (i32.const 1))) (i32.eqz (local.get $stream))))
+      (i32.store8 (local.get $at) (local.get $stream))
+      (i32.store8 offset=1 (local.get $at) (select (global.get $GLINT_INSPECT_OPERATION_COPY) (global.get $GLINT_INSPECT_OPERATION_INSERT)
+        (i32.lt_u (local.get $operation) (global.get $REMOTE_RASTER_OPERATION_INSERT))))
+      (i32.store offset=4 (local.get $at) (local.get $written))
+      (i32.store offset=8 (local.get $at) (local.get $length))
+      (i32.store offset=12 (local.get $at) (local.get $source))
+      (local.set $written (i32.add (local.get $written) (local.get $length)))
+      (if (i32.eqz (local.get $stream)) (then (local.set $written0 (local.get $written))))
+      (if (i32.eq (local.get $stream) (i32.const 1)) (then (local.set $written1 (local.get $written))))
+      (if (i32.eq (local.get $stream) (i32.const 2)) (then (local.set $written2 (local.get $written))))
+      (if (i32.eq (local.get $stream) (i32.const 3)) (then (local.set $written3 (local.get $written))))
+      (if (i32.eq (local.get $stream) (i32.const 4)) (then (local.set $written4 (local.get $written))))
+      (if (i32.eq (local.get $stream) (i32.const 5)) (then (local.set $written5 (local.get $written))))
+      (br $operations)))
+    (i32.const 1))
+
+  ;; Stores the origin of the bytes $offset to $offset + $length of stream
+  ;; $stream in the record row at $row: sent when no operation of the
+  ;; frame copies one of them (a Keyframe has no operations), copied when
+  ;; copies write all of them, else mixed. A record that one copy writes
+  ;; whole also gets its offset in the base frame's stream.
+  (func $glintInspectOrigin (param $clip i32) (param $row i32) (param $stream i32) (param $offset i32) (param $length i32)
+    (local $span i32) (local $at i32) (local $end i32) (local $start i32) (local $stop i32) (local $copied i32) (local $sent i32)
+    (local $base i32)
+    (local.set $base (i32.const -1))
+    (local.set $span (call $glintInspectOperations (local.get $clip)))
+    (local.set $at (i32.load (local.get $span)))
+    (local.set $end (i32.add (local.get $at) (i32.load offset=4 (local.get $span))))
+    (block $done (loop $operations
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $start (i32.load offset=4 (local.get $at)))
+      (local.set $stop (i32.add (local.get $start) (i32.load offset=8 (local.get $at))))
+      (if (i32.and (i32.eq (i32.load8_u (local.get $at)) (local.get $stream))
+            (i32.and (i32.lt_u (local.get $start) (i32.add (local.get $offset) (local.get $length)))
+              (i32.gt_u (local.get $stop) (local.get $offset))))
+        (then
+          (if (i32.eq (i32.load8_u offset=1 (local.get $at)) (global.get $GLINT_INSPECT_OPERATION_COPY))
+            (then
+              (local.set $copied (i32.const 1))
+              (if (i32.and (i32.le_u (local.get $start) (local.get $offset))
+                    (i32.ge_u (local.get $stop) (i32.add (local.get $offset) (local.get $length))))
+                (then (local.set $base (i32.add (i32.load offset=12 (local.get $at)) (i32.sub (local.get $offset) (local.get $start)))))))
+            (else (local.set $sent (i32.const 1))))))
+      (local.set $at (i32.add (local.get $at) (global.get $glintInspectOperationSize)))
+      (br $operations)))
+    (i32.store offset=20 (local.get $row) (select (select (global.get $GLINT_INSPECT_ORIGIN_MIXED) (global.get $GLINT_INSPECT_ORIGIN_COPIED)
+      (local.get $sent)) (global.get $GLINT_INSPECT_ORIGIN_SENT) (local.get $copied)))
+    (i32.store offset=24 (local.get $row) (local.get $base)))
+
+  ;; Appends a row for each operation of the frame in inspection. Returns
+  ;; 1, or 0 with error 9.
+  (func $glintInspectOperationRows (param $clip i32) (result i32)
+    (local $span i32) (local $at i32) (local $end i32) (local $row i32)
+    (local.set $span (call $glintInspectOperations (local.get $clip)))
+    (local.set $at (i32.load (local.get $span)))
+    (local.set $end (i32.add (local.get $at) (i32.load offset=4 (local.get $span))))
+    (block $done (loop $operations
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $row (call $glintInspectAppend (local.get $clip)))
+      (if (i32.eqz (local.get $row)) (then (return (i32.const 0))))
+      (i32.store8 (local.get $row) (global.get $GLINT_INSPECT_ROW_OPERATION))
+      (i32.store8 offset=1 (local.get $row) (i32.load8_u (local.get $at)))
+      (i32.store16 offset=2 (local.get $row) (i32.load8_u offset=1 (local.get $at)))
+      (i32.store offset=12 (local.get $row) (i32.load offset=4 (local.get $at)))
+      (i32.store offset=16 (local.get $row) (i32.load offset=8 (local.get $at)))
+      (i32.store offset=20 (local.get $row) (i32.load offset=12 (local.get $at)))
+      (local.set $at (i32.add (local.get $at) (global.get $glintInspectOperationSize)))
+      (br $operations)))
+    (i32.const 1))
+
+  ;; Appends a record row, or a member row of the record of row $parent
+  ;; when $member is not -1, with its origin. Returns the row's number, or
+  ;; -1.
+  (func $glintInspectRecord (param $clip i32) (param $stream i32) (param $layout i32) (param $member i32) (param $parent i32)
+    (param $offset i32) (param $length i32) (result i32)
+    (local $at i32)
+    (local.set $at (call $glintInspectAppend (local.get $clip)))
+    (if (i32.eqz (local.get $at)) (then (return (i32.const -1))))
+    (i32.store8 (local.get $at) (select (global.get $GLINT_INSPECT_ROW_RECORD) (global.get $GLINT_INSPECT_ROW_MEMBER)
+      (i32.lt_s (local.get $member) (i32.const 0))))
+    (i32.store8 offset=1 (local.get $at) (local.get $stream))
+    (i32.store16 offset=2 (local.get $at) (local.get $layout))
+    (if (i32.ge_s (local.get $member) (i32.const 0))
+      (then
+        (i32.store16 offset=4 (local.get $at) (local.get $member))
+        (i32.store offset=8 (local.get $at) (local.get $parent))))
+    (i32.store offset=12 (local.get $at) (local.get $offset))
+    (i32.store offset=16 (local.get $at) (local.get $length))
+    (call $glintInspectOrigin (local.get $clip) (local.get $at) (local.get $stream) (local.get $offset) (local.get $length))
+    (call $glintInspectLastRow (local.get $clip)))
+
+  ;; The clip offset of the last Resource record before the reader's
+  ;; cursor that defines the resource of $space, $kind and $index, or -1.
+  ;; Fonts, color glyph cache slots and variation keys are numbered by
+  ;; their messages in clip order: font n is the (n + 1)-th Font message,
+  ;; slot n the (n + 1)-th Color glyph message, key n the n-th Variation
+  ;; message. An image or a path is the last Image or Path message of its
+  ;; kind and index.
+  (func $glintInspectSource (param $clip i32) (param $space i32) (param $kind i32) (param $index i32) (result i32)
+    (local $base i32) (local $resources i32) (local $count i32) (local $entry i32) (local $offset i32) (local $message i32)
+    (local $messageKind i32) (local $seen i32) (local $found i32) (local $wanted i32) (local $cursor i32) (local $body i32)
+    (local.set $found (i32.const -1))
+    (local.set $wanted (i32.const 0))
+    (if (i32.eq (local.get $space) (global.get $GLINT_INSPECT_SPACE_FONT))
+      (then (local.set $wanted (global.get $REMOTE_RASTER_KIND_FONT))))
+    (if (i32.eq (local.get $space) (global.get $GLINT_INSPECT_SPACE_COLOR_GLYPH))
+      (then (local.set $wanted (global.get $REMOTE_RASTER_KIND_COLOR_GLYPH))))
+    (if (i32.eq (local.get $space) (global.get $GLINT_INSPECT_SPACE_VARIATION))
+      (then
+        (if (i32.eqz (local.get $index)) (then (return (i32.const -1))))
+        (local.set $index (i32.sub (local.get $index) (i32.const 1)))
+        (local.set $wanted (global.get $REMOTE_RASTER_KIND_VARIATION))))
+    (if (i32.eq (local.get $space) (global.get $GLINT_INSPECT_SPACE_IMAGE))
+      (then (local.set $wanted (global.get $REMOTE_RASTER_KIND_IMAGE))))
+    (if (i32.eq (local.get $space) (global.get $GLINT_INSPECT_SPACE_PATH))
+      (then (local.set $wanted (global.get $REMOTE_RASTER_KIND_PATH))))
+    (if (i32.eqz (local.get $wanted)) (then (return (i32.const -1))))
+    (local.set $base (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipBytes))))
+    (local.set $resources (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipResources))))
+    (local.set $count (i32.shr_u (i32.load offset=4 (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipResources)))
+      (i32.const 2)))
+    (local.set $cursor (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipCursor)))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $entry) (local.get $count)))
+      (local.set $offset (i32.load (i32.add (local.get $resources) (i32.shl (local.get $entry) (i32.const 2)))))
+      (br_if $done (i32.ge_u (local.get $offset) (local.get $cursor)))
+      (local.set $message (call $remoteRasterClipMessageBody (i32.add (local.get $base) (local.get $offset))))
+      (local.set $messageKind (i32.load8_u (local.get $message)))
+      (if (i32.eq (local.get $messageKind) (local.get $wanted))
+        (then
+          (if (i32.or (i32.eq (local.get $wanted) (global.get $REMOTE_RASTER_KIND_IMAGE))
+                (i32.eq (local.get $wanted) (global.get $REMOTE_RASTER_KIND_PATH)))
+            (then
+              (local.set $body (call $remoteRasterClipMessageBody (local.get $message)))
+              (if (i32.and (i32.eq (i32.load align=1 (local.get $body)) (local.get $index))
+                    (i32.eq (i32.load8_u offset=4 (local.get $body)) (local.get $kind)))
+                (then (local.set $found (local.get $offset)))))
+            (else
+              (if (i32.eq (local.get $seen) (local.get $index)) (then (return (local.get $offset))))
+              (local.set $seen (i32.add (local.get $seen) (i32.const 1)))))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 1)))
+      (br $each)))
+    (local.get $found))
+
+  ;; Appends a reference row of the record of row $parent. Returns 1, or
+  ;; 0 with error 9.
+  (func $glintInspectReference (param $clip i32) (param $stream i32) (param $parent i32) (param $space i32) (param $kind i32)
+    (param $index i32) (param $count i32) (result i32)
+    (local $at i32)
+    (local.set $at (call $glintInspectAppend (local.get $clip)))
+    (if (i32.eqz (local.get $at)) (then (return (i32.const 0))))
+    (i32.store8 (local.get $at) (global.get $GLINT_INSPECT_ROW_REFERENCE))
+    (i32.store8 offset=1 (local.get $at) (local.get $stream))
+    (i32.store16 offset=2 (local.get $at) (local.get $space))
+    (i32.store16 offset=4 (local.get $at) (local.get $kind))
+    (i32.store offset=8 (local.get $at) (local.get $parent))
+    (i32.store offset=20 (local.get $at) (local.get $index))
+    (i32.store offset=24 (local.get $at) (local.get $count))
+    (i32.store offset=28 (local.get $at)
+      (call $glintInspectSource (local.get $clip) (local.get $space) (local.get $kind) (local.get $index)))
+    (i32.const 1))
+
+  ;; The layout of the command of $opcode, or -1 for an opcode that format
+  ;; 8 does not have.
+  (func $glintInspectCommandLayout (param $opcode i32) (result i32)
+    (if (i32.eq (local.get $opcode) (i32.const 1)) (then (return (global.get $GLINT_INSPECT_LAYOUT_RECT))))
+    (if (i32.eq (local.get $opcode) (i32.const 2)) (then (return (global.get $GLINT_INSPECT_LAYOUT_TEXT))))
+    (if (i32.eq (local.get $opcode) (i32.const 3)) (then (return (global.get $GLINT_INSPECT_LAYOUT_IMAGE))))
+    (if (i32.eq (local.get $opcode) (i32.const 4)) (then (return (global.get $GLINT_INSPECT_LAYOUT_BOX_SHADOW))))
+    (if (i32.eq (local.get $opcode) (i32.const 9)) (then (return (global.get $GLINT_INSPECT_LAYOUT_SVG_PATH))))
+    (if (i32.eq (local.get $opcode) (i32.const 20)) (then (return (global.get $GLINT_INSPECT_LAYOUT_SET_SCROLL))))
+    (if (i32.eq (local.get $opcode) (i32.const 22)) (then (return (global.get $GLINT_INSPECT_LAYOUT_SCROLLBAR))))
+    (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE)) (then (return (global.get $GLINT_INSPECT_LAYOUT_COLOR_GLYPH))))
+    ;; Opcodes 5 to 8: push clip, pop clip, then push group and pop group
+    ;; after the filter segment layout. Opcodes 10 to 18, push backdrop
+    ;; filter to pop background, have the layouts 17 to 25.
+    (if (i32.or (i32.eq (local.get $opcode) (i32.const 5)) (i32.eq (local.get $opcode) (i32.const 6)))
+      (then (return (i32.add (global.get $GLINT_INSPECT_LAYOUT_PUSH_CLIP) (i32.sub (local.get $opcode) (i32.const 5))))))
+    (if (i32.or (i32.eq (local.get $opcode) (i32.const 7)) (i32.eq (local.get $opcode) (i32.const 8)))
+      (then (return (i32.add (global.get $GLINT_INSPECT_LAYOUT_PUSH_GROUP) (i32.sub (local.get $opcode) (i32.const 7))))))
+    (if (i32.and (i32.ge_u (local.get $opcode) (i32.const 10)) (i32.le_u (local.get $opcode) (i32.const 18)))
+      (then (return (i32.add (local.get $opcode) (i32.const 7)))))
+    (i32.const -1))
+
+  ;; The size of the fixed record of the command of $opcode, before its
+  ;; segments, its entries and its extensions.
+  (func $glintInspectCommandBase (param $opcode i32) (result i32)
+    (if (i32.eq (local.get $opcode) (i32.const 1)) (then (return (i32.const 148))))
+    (if (i32.eq (local.get $opcode) (i32.const 2)) (then (return (global.get $GLINT_TEXT_SIZE))))
+    (if (i32.eq (local.get $opcode) (i32.const 3)) (then (return (global.get $GLINT_IMAGE_SIZE))))
+    (if (i32.eq (local.get $opcode) (i32.const 4)) (then (return (i32.const 72))))
+    (if (i32.eq (local.get $opcode) (i32.const 7)) (then (return (i32.const 24))))
+    (if (i32.eq (local.get $opcode) (i32.const 9)) (then (return (global.get $GLINT_SVG_PATH_SIZE))))
+    (if (i32.or (i32.eq (local.get $opcode) (i32.const 10))
+          (i32.or (i32.eq (local.get $opcode) (i32.const 20)) (i32.eq (local.get $opcode) (i32.const 22))))
+      (then (return (i32.const 8))))
+    (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE)) (then (return (global.get $GLINT_COLOR_GLYPH_SIZE))))
+    (i32.const 4))
+
+  ;; Appends the member row of an extension of $layout and $size at $at
+  ;; when $present is not 0. Returns the next offset, or -1.
+  (func $glintInspectExtension (param $clip i32) (param $present i32) (param $layout i32) (param $member i32) (param $parent i32)
+    (param $at i32) (param $size i32) (result i32)
+    (if (i32.eqz (local.get $present)) (then (return (local.get $at))))
+    (if (i32.lt_s (call $glintInspectRecord (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS) (local.get $layout)
+          (local.get $member) (local.get $parent) (local.get $at) (local.get $size)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (i32.add (local.get $at) (local.get $size)))
+
+  ;; The references of the gradient extension at $at of stream 0, when the
+  ;; extension row is the last row. Returns 1, or 0.
+  (func $glintInspectGradientStops (param $clip i32) (param $stream i32) (param $at i32) (result i32)
+    (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS) (call $glintInspectLastRow (local.get $clip))
+      (global.get $GLINT_INSPECT_SPACE_GRADIENT_STOPS) (i32.const 0)
+      (i32.load offset=4 align=1 (i32.add (local.get $stream) (local.get $at))) (i32.load8_u offset=1 (i32.add (local.get $stream) (local.get $at)))))
+
+  ;; The rows of the commands of stream 0 at $stream, $length bytes.
+  ;; Returns 1, or -1 with the error: 21 for a command whose opcode format
+  ;; 8 does not have or that the end of the stream cuts.
+  (func $glintInspectCommands (param $clip i32) (param $stream i32) (param $length i32) (result i32)
+    (local $at i32) (local $size i32) (local $opcode i32) (local $flags i32) (local $word i32) (local $row i32) (local $cursor i32)
+    (local $item i32) (local $count i32) (local $entry i32) (local $entryRow i32) (local $value i32) (local $ok i32) (local $pointer i32)
+    (block $done (loop $commands
+      (br_if $done (i32.ge_u (local.get $at) (local.get $length)))
+      (local.set $pointer (i32.add (local.get $stream) (local.get $at)))
+      (local.set $size (call $remoteRasterWireCommandSize (local.get $pointer) (i32.sub (local.get $length) (local.get $at))))
+      (local.set $opcode (i32.load8_u (local.get $pointer)))
+      (if (i32.eqz (local.get $size))
+        (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $at)
+          (local.get $opcode)))))
+      (local.set $flags (i32.load8_u offset=1 (local.get $pointer)))
+      (local.set $word (i32.load16_u offset=2 (local.get $pointer)))
+      (local.set $row (call $glintInspectRecord (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+        (call $glintInspectCommandLayout (local.get $opcode)) (i32.const -1) (i32.const 0) (local.get $at) (local.get $size)))
+      (if (i32.lt_s (local.get $row) (i32.const 0)) (then (return (i32.const -1))))
+      (local.set $cursor (i32.add (local.get $at) (call $glintInspectCommandBase (local.get $opcode))))
+      (local.set $ok (i32.const 1))
+      ;; Filter segments: push group (7) and push backdrop filter (10).
+      (if (i32.or (i32.eq (local.get $opcode) (i32.const 7)) (i32.eq (local.get $opcode) (i32.const 10)))
+        (then
+          (local.set $item (i32.const 0))
+          (block $segmentsDone (loop $segments
+            (br_if $segmentsDone (i32.ge_u (local.get $item) (local.get $word)))
+            (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.const 1) (global.get $GLINT_INSPECT_LAYOUT_FILTER_SEGMENT)
+              (global.get $GLINT_INSPECT_MEMBER_SEGMENTS) (local.get $row) (local.get $cursor) (i32.const 84)))
+            (if (i32.lt_s (local.get $cursor) (i32.const 0)) (then (return (i32.const -1))))
+            (local.set $item (i32.add (local.get $item) (i32.const 1)))
+            (br $segments)))))
+      ;; Clip entries: push clip (5) has the count of its word, push
+      ;; backdrop filter (10) one.
+      (if (i32.or (i32.eq (local.get $opcode) (i32.const 5)) (i32.eq (local.get $opcode) (i32.const 10)))
+        (then
+          (local.set $count (select (local.get $word) (i32.const 1) (i32.eq (local.get $opcode) (i32.const 5))))
+          (local.set $item (i32.const 0))
+          (block $entriesDone (loop $entries
+            (br_if $entriesDone (i32.ge_u (local.get $item) (local.get $count)))
+            (local.set $entry (i32.add (local.get $stream) (local.get $cursor)))
+            (local.set $value (i32.and (i32.load8_u (local.get $entry)) (i32.const 0x08)))
+            (local.set $entryRow (call $glintInspectRecord (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+              (select (global.get $GLINT_INSPECT_LAYOUT_CLIP_PATH_MASK_ENTRY) (global.get $GLINT_INSPECT_LAYOUT_CLIP_ENTRY) (local.get $value))
+              (global.get $GLINT_INSPECT_MEMBER_ENTRIES) (local.get $row) (local.get $cursor) (i32.const 80)))
+            (if (i32.lt_s (local.get $entryRow) (i32.const 0)) (then (return (i32.const -1))))
+            (if (local.get $value)
+              (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip)
+                (global.get $REMOTE_RASTER_STREAM_COMMANDS) (local.get $entryRow) (global.get $GLINT_INSPECT_SPACE_PATH)
+                (i32.load8_u offset=44 (local.get $entry)) (i32.load offset=20 align=1 (local.get $entry)) (i32.const 1))))))
+            (local.set $value (i32.load16_u offset=76 align=1 (local.get $entry)))
+            (if (local.get $value)
+              (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip)
+                (global.get $REMOTE_RASTER_STREAM_COMMANDS) (local.get $entryRow)
+                (global.get $GLINT_INSPECT_SPACE_SCROLL_ENTRY) (i32.const 0) (local.get $value) (i32.const 1))))))
+            (local.set $cursor (i32.add (local.get $cursor) (i32.const 80)))
+            (local.set $item (i32.add (local.get $item) (i32.const 1)))
+            (br $entries)))))
+      ;; Extensions, in stream order.
+      (if (i32.eq (local.get $opcode) (i32.const 1))
+        (then
+          (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x08))
+            (global.get $GLINT_INSPECT_LAYOUT_TRANSFORM) (global.get $GLINT_INSPECT_MEMBER_TRANSFORM) (local.get $row) (local.get $cursor) (i32.const 24)))
+          (if (i32.and (i32.ge_s (local.get $cursor) (i32.const 0)) (i32.ne (i32.and (local.get $flags) (i32.const 0x04)) (i32.const 0)))
+            (then
+              (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.const 1) (global.get $GLINT_INSPECT_LAYOUT_GRADIENT)
+                (global.get $GLINT_INSPECT_MEMBER_GRADIENT) (local.get $row) (local.get $cursor) (i32.const 40)))
+              (if (i32.ge_s (local.get $cursor) (i32.const 0))
+                (then (local.set $ok (i32.and (local.get $ok)
+                  (call $glintInspectGradientStops (local.get $clip) (local.get $stream) (i32.sub (local.get $cursor) (i32.const 40)))))))))))
+      (if (i32.eq (local.get $opcode) (i32.const 2))
+        (then
+          (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x01))
+            (global.get $GLINT_INSPECT_LAYOUT_TRANSFORM) (global.get $GLINT_INSPECT_MEMBER_TRANSFORM) (local.get $row) (local.get $cursor) (i32.const 24)))
+          (if (i32.ge_s (local.get $cursor) (i32.const 0))
+            (then (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x02))
+              (global.get $GLINT_INSPECT_LAYOUT_TEXT_SHADOW) (global.get $GLINT_INSPECT_MEMBER_SHADOW) (local.get $row) (local.get $cursor) (i32.const 24)))))
+          (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+            (local.get $row) (global.get $GLINT_INSPECT_SPACE_FONT) (i32.const 0) (i32.load16_u offset=46 (local.get $pointer)) (i32.const 1))))
+          (local.set $value (i32.load16_u offset=50 (local.get $pointer)))
+          (if (local.get $value)
+            (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+              (local.get $row) (global.get $GLINT_INSPECT_SPACE_VARIATION) (i32.const 0) (local.get $value) (i32.const 1))))))
+          (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+            (local.get $row) (global.get $GLINT_INSPECT_SPACE_GLYPH_ENTRIES) (i32.const 0)
+            (i32.div_u (i32.load offset=4 (local.get $pointer)) (global.get $GLINT_GLYPH_ENTRY_SIZE)) (local.get $word))))))
+      (if (i32.eq (local.get $opcode) (i32.const 3))
+        (then
+          (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x01))
+            (global.get $GLINT_INSPECT_LAYOUT_TRANSFORM) (global.get $GLINT_INSPECT_MEMBER_TRANSFORM) (local.get $row) (local.get $cursor) (i32.const 24)))
+          (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+            (local.get $row) (global.get $GLINT_INSPECT_SPACE_IMAGE) (i32.load8_u offset=36 (local.get $pointer)) (local.get $word) (i32.const 1))))))
+      (if (i32.eq (local.get $opcode) (i32.const 4))
+        (then
+          (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x02))
+            (global.get $GLINT_INSPECT_LAYOUT_TRANSFORM) (global.get $GLINT_INSPECT_MEMBER_TRANSFORM) (local.get $row) (local.get $cursor) (i32.const 24)))
+          (if (i32.ge_s (local.get $cursor) (i32.const 0))
+            (then (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.const 1)
+              (global.get $GLINT_INSPECT_LAYOUT_BOX_SHADOW_BORDER_BOX) (global.get $GLINT_INSPECT_MEMBER_BORDER_BOX) (local.get $row) (local.get $cursor)
+              (i32.const 48)))))))
+      (if (i32.eq (local.get $opcode) (i32.const 9))
+        (then
+          (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.and (local.get $flags) (i32.const 0x01))
+            (global.get $GLINT_INSPECT_LAYOUT_TRANSFORM) (global.get $GLINT_INSPECT_MEMBER_TRANSFORM) (local.get $row) (local.get $cursor) (i32.const 24)))
+          (if (i32.and (i32.ge_s (local.get $cursor) (i32.const 0)) (i32.ne (i32.and (local.get $flags) (i32.const 0x02)) (i32.const 0)))
+            (then
+              (local.set $cursor (call $glintInspectExtension (local.get $clip) (i32.const 1) (global.get $GLINT_INSPECT_LAYOUT_GRADIENT)
+                (global.get $GLINT_INSPECT_MEMBER_GRADIENT) (local.get $row) (local.get $cursor) (i32.const 40)))
+              (if (i32.ge_s (local.get $cursor) (i32.const 0))
+                (then (local.set $ok (i32.and (local.get $ok)
+                  (call $glintInspectGradientStops (local.get $clip) (local.get $stream) (i32.sub (local.get $cursor) (i32.const 40)))))))))
+          (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+            (local.get $row) (global.get $GLINT_INSPECT_SPACE_PATH) (i32.load8_u offset=36 (local.get $pointer)) (local.get $word) (i32.const 1))))))
+      (if (i32.and (i32.eq (local.get $opcode) (i32.const 20)) (i32.ne (local.get $word) (i32.const 0)))
+        (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+          (local.get $row) (global.get $GLINT_INSPECT_SPACE_SCROLL_ENTRY) (i32.const 0) (local.get $word) (i32.const 1))))))
+      (if (i32.eq (local.get $opcode) (global.get $GLINT_COLOR_GLYPH_OPCODE))
+        (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip) (global.get $REMOTE_RASTER_STREAM_COMMANDS)
+          (local.get $row) (global.get $GLINT_INSPECT_SPACE_COLOR_GLYPH) (i32.const 0) (local.get $word) (i32.const 1))))))
+      (if (i32.or (i32.lt_s (local.get $cursor) (i32.const 0)) (i32.eqz (local.get $ok))) (then (return (i32.const -1))))
+      (local.set $at (i32.add (local.get $at) (local.get $size)))
+      (br $commands)))
+    (i32.const 1))
+
+  ;; The rows of the stream $index of $size-byte records of $layout, at
+  ;; $stream with $length bytes. Returns 1, or -1.
+  (func $glintInspectEntries (param $clip i32) (param $index i32) (param $layout i32) (param $size i32) (param $length i32) (result i32)
+    (local $at i32)
+    (if (i32.rem_u (local.get $length) (local.get $size))
+      (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (local.get $index)))))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $at) (local.get $length)))
+      (if (i32.lt_s (call $glintInspectRecord (local.get $clip) (local.get $index) (local.get $layout) (i32.const -1) (i32.const 0)
+            (local.get $at) (local.get $size)) (i32.const 0))
+        (then (return (i32.const -1))))
+      (local.set $at (i32.add (local.get $at) (local.get $size)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; The rows of the resource requests of stream 5 at $stream, $length
+  ;; bytes: the header, then each glyph row and path row with the
+  ;; resources it names. Returns 1, or -1.
+  (func $glintInspectRequests (param $clip i32) (param $stream i32) (param $length i32) (result i32)
+    (local $at i32) (local $row i32) (local $pointer i32) (local $path i32) (local $ok i32) (local $key i32)
+    (if (i32.eqz (local.get $length)) (then (return (i32.const 1))))
+    (if (i32.lt_u (local.get $length) (global.get $GLINT_REQUEST_HEADER_SIZE))
+      (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))))
+    (if (i32.rem_u (i32.sub (local.get $length) (global.get $GLINT_REQUEST_HEADER_SIZE)) (i32.const 20))
+      (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $length)
+        (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))))
+    (if (i32.lt_s (call $glintInspectRecord (local.get $clip) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)
+          (global.get $GLINT_INSPECT_LAYOUT_REQUEST_HEADER) (i32.const -1) (i32.const 0) (i32.const 0) (global.get $GLINT_REQUEST_HEADER_SIZE))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $ok (i32.const 1))
+    (local.set $at (global.get $GLINT_REQUEST_HEADER_SIZE))
+    (block $done (loop $rows
+      (br_if $done (i32.ge_u (local.get $at) (local.get $length)))
+      (local.set $pointer (i32.add (local.get $stream) (local.get $at)))
+      (local.set $path (i32.eq (i32.load16_u offset=14 align=1 (local.get $pointer)) (i32.const 1)))
+      (local.set $row (call $glintInspectRecord (local.get $clip) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)
+        (select (global.get $GLINT_INSPECT_LAYOUT_PATH_REQUEST) (global.get $GLINT_INSPECT_LAYOUT_GLYPH_REQUEST) (local.get $path))
+        (i32.const -1) (i32.const 0) (local.get $at) (i32.const 20)))
+      (if (i32.lt_s (local.get $row) (i32.const 0)) (then (return (i32.const -1))))
+      (if (local.get $path)
+        (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip)
+          (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS) (local.get $row) (global.get $GLINT_INSPECT_SPACE_PATH)
+          (i32.load8_u offset=16 (local.get $pointer)) (i32.load align=1 (local.get $pointer)) (i32.const 1)))))
+        (else
+          (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip)
+            (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS) (local.get $row) (global.get $GLINT_INSPECT_SPACE_FONT) (i32.const 0)
+            (i32.load16_u align=1 (local.get $pointer)) (i32.const 1))))
+          (local.set $key (i32.load16_u offset=16 align=1 (local.get $pointer)))
+          (if (local.get $key)
+            (then (local.set $ok (i32.and (local.get $ok) (call $glintInspectReference (local.get $clip)
+              (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS) (local.get $row) (global.get $GLINT_INSPECT_SPACE_VARIATION) (i32.const 0)
+              (local.get $key) (i32.const 1))))))))
+      (if (i32.eqz (local.get $ok)) (then (return (i32.const -1))))
+      (local.set $at (i32.add (local.get $at) (i32.const 20)))
+      (br $rows)))
+    (i32.const 1))
+
+  ;; Writes the rows of the frame that the client endpoint $state received
+  ;; last, in its streams of format 8: the commands with their segments,
+  ;; entries and extensions, then the records of streams 1 to 5, each with
+  ;; its origin and the references it makes, then the operations of a
+  ;; Delta. The sources of the references are the
+  ;; Resource records of the clip $clip before its reader's cursor: the
+  ;; host gives the client each message of the reader, and inspects each
+  ;; frame after the client received it. Returns the row count, or -1 with
+  ;; the error in the clip.
+  (func (export "remote_raster_inspect_frame") (param $clip i32) (param $state i32) (result i32)
+    (local $slot i32) (local $stream i32) (local $span i32)
+    (i32.store offset=4 (call $glintInspectRows (local.get $clip)) (i32.const 0))
+    (if (i32.eqz (call $glintInspectReadOperations (local.get $clip) (local.get $state))) (then (return (i32.const -1))))
+    (local.set $slot (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase)))
+    (local.set $span (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (if (i32.lt_s (call $glintInspectCommands (local.get $clip) (i32.load (local.get $span)) (i32.load offset=4 (local.get $span)))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.lt_s (call $glintInspectEntries (local.get $clip) (global.get $REMOTE_RASTER_STREAM_GLYPHS) (global.get $GLINT_INSPECT_LAYOUT_GLYPH)
+          (global.get $GLINT_GLYPH_ENTRY_SIZE)
+          (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS))))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.lt_s (call $glintInspectEntries (local.get $clip) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)
+          (global.get $GLINT_INSPECT_LAYOUT_SCROLL_ENTRY) (i32.const 8)
+          (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE))))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.lt_s (call $glintInspectEntries (local.get $clip) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS)
+          (global.get $GLINT_INSPECT_LAYOUT_GRADIENT_STOP) (i32.const 28)
+          (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GRADIENT_STOPS))))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.lt_s (call $glintInspectEntries (local.get $clip) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS)
+          (global.get $GLINT_INSPECT_LAYOUT_SCROLLBAR_ROW) (i32.const 40)
+          (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_SCROLLBAR_ROWS))))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $span (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+    (if (i32.lt_s (call $glintInspectRequests (local.get $clip) (i32.load (local.get $span)) (i32.load offset=4 (local.get $span)))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.eqz (call $glintInspectOperationRows (local.get $clip))) (then (return (i32.const -1))))
+    (i32.div_u (i32.load offset=4 (call $glintInspectRows (local.get $clip))) (global.get $GLINT_INSPECT_ROW_SIZE)))
+
+  ;; Appends the clip row of the record at clip offset $at, of $length
+  ;; bytes. Returns 1, or 0 with error 9.
+  (func $glintInspectClipRow (param $clip i32) (param $at i32) (param $length i32) (result i32)
+    (local $row i32) (local $base i32) (local $kind i32) (local $body i32) (local $message i32) (local $read i64)
+    (local.set $row (call $glintInspectAppend (local.get $clip)))
+    (if (i32.eqz (local.get $row)) (then (return (i32.const 0))))
+    (local.set $base (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipBytes))))
+    (local.set $kind (i32.load8_u (i32.add (local.get $base) (local.get $at))))
+    (i32.store8 (local.get $row) (local.get $kind))
+    (i32.store offset=4 (local.get $row) (local.get $at))
+    (i32.store offset=8 (local.get $row) (local.get $length))
+    (i32.store offset=20 (local.get $row) (i32.const -1))
+    (f64.store offset=24 (local.get $row) (f64.const nan))
+    (local.set $body (call $remoteRasterClipMessageBody (i32.add (local.get $base) (local.get $at))))
+    (local.set $message (i32.const 0))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_RESOURCE))
+      (then (local.set $message (local.get $body))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_FRAME))
+      (then
+        (f64.store offset=24 (local.get $row) (f64.convert_i64_u (i64.load align=1 (local.get $body))))
+        (local.set $message (i32.add (local.get $body) (i32.const 8)))))
+    (if (local.get $message)
+      (then
+        (i32.store8 offset=1 (local.get $row) (i32.load8_u (local.get $message)))
+        (i32.store offset=12 (local.get $row) (i32.sub (local.get $message) (local.get $base)))
+        (i32.store offset=16 (local.get $row) (i32.sub (i32.add (i32.add (local.get $base) (local.get $at)) (local.get $length))
+          (local.get $message)))
+        (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_RESOURCE))
+          (then (i32.store offset=20 (local.get $row) (call $remoteRasterClipResourceKey (local.get $message)))))))
+    (i32.const 1))
+
+  ;; Writes a clip row for each record of the opened clip $clip, from the
+  ;; Header to the Index. Returns the row count, or -1 with the error.
+  (func (export "remote_raster_inspect_clip") (param $clip i32) (result i32)
+    (local $base i32) (local $length i32) (local $at i32) (local $read i64) (local $size i32)
+    (if (i32.lt_s (call $remoteRasterClipOpened (local.get $clip)) (i32.const 0)) (then (return (i32.const -1))))
+    (i32.store offset=4 (call $glintInspectRows (local.get $clip)) (i32.const 0))
+    (local.set $base (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipBytes))))
+    (local.set $length (call $remoteRasterClipLength (local.get $clip)))
+    (block $done (loop $records
+      (br_if $done (i32.ge_u (local.get $at) (local.get $length)))
+      ;; The records were checked at open.
+      (local.set $read (call $remoteRasterReadVarint (local.get $clip) (i32.add (i32.add (local.get $base) (local.get $at)) (i32.const 1))
+        (i32.add (local.get $base) (local.get $length))))
+      (local.set $size (i32.add (i32.add (i32.const 1) (i32.wrap_i64 (local.get $read)))
+        (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32)))))
+      (if (i32.eqz (call $glintInspectClipRow (local.get $clip) (local.get $at) (local.get $size))) (then (return (i32.const -1))))
+      (local.set $at (i32.add (local.get $at) (local.get $size)))
+      (br $records)))
+    (i32.div_u (i32.load offset=4 (call $glintInspectRows (local.get $clip))) (global.get $GLINT_INSPECT_ROW_SIZE)))
+
+  ;; Writes a clip row for each Resource record before the reader's cursor
+  ;; that defines the connection there: a record leaves when a later
+  ;; record before the cursor replaces its resource, and an Image release
+  ;; leaves with the Image that it releases (docs/clips.md, "Keyframe
+  ;; points"). Returns the row count, or -1 with the error.
+  (func (export "remote_raster_inspect_state") (param $clip i32) (result i32)
+    (local $base i32) (local $resources i32) (local $count i32) (local $entry i32) (local $later i32) (local $offset i32)
+    (local $cursor i32) (local $message i32) (local $key i32) (local $live i32) (local $other i32) (local $read i64)
+    (if (i32.lt_s (call $remoteRasterClipOpened (local.get $clip)) (i32.const 0)) (then (return (i32.const -1))))
+    (i32.store offset=4 (call $glintInspectRows (local.get $clip)) (i32.const 0))
+    (local.set $base (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipBytes))))
+    (local.set $resources (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipResources))))
+    (local.set $count (i32.shr_u (i32.load offset=4 (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipResources)))
+      (i32.const 2)))
+    (local.set $cursor (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipCursor)))
+    ;; The Resource records before the cursor.
+    (block $counted (loop $count
+      (br_if $counted (i32.ge_u (local.get $entry) (local.get $count)))
+      (br_if $counted (i32.ge_u (i32.load (i32.add (local.get $resources) (i32.shl (local.get $entry) (i32.const 2)))) (local.get $cursor)))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 1)))
+      (br $count)))
+    (local.set $count (local.get $entry))
+    (local.set $entry (i32.const 0))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $entry) (local.get $count)))
+      (local.set $offset (i32.load (i32.add (local.get $resources) (i32.shl (local.get $entry) (i32.const 2)))))
+      (local.set $message (call $remoteRasterClipMessageBody (i32.add (local.get $base) (local.get $offset))))
+      (local.set $key (call $remoteRasterClipResourceKey (local.get $message)))
+      (local.set $live (i32.ne (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE)))
+      (if (i32.and (local.get $live) (i32.ge_s (local.get $key) (i32.const 0)))
+        (then
+          (local.set $later (i32.add (local.get $entry) (i32.const 1)))
+          (block $searched (loop $search
+            (br_if $searched (i32.ge_u (local.get $later) (local.get $count)))
+            (local.set $other (call $remoteRasterClipMessageBody (i32.add (local.get $base)
+              (i32.load (i32.add (local.get $resources) (i32.shl (local.get $later) (i32.const 2)))))))
+            (if (i32.eq (call $remoteRasterClipResourceKey (local.get $other)) (local.get $key))
+              (then (local.set $live (i32.const 0)) (br $searched)))
+            (local.set $later (i32.add (local.get $later) (i32.const 1)))
+            (br $search)))))
+      (if (local.get $live)
+        (then
+          (local.set $read (call $remoteRasterReadVarint (local.get $clip) (i32.add (i32.add (local.get $base) (local.get $offset)) (i32.const 1))
+            (i32.add (local.get $base) (call $remoteRasterClipLength (local.get $clip)))))
+          (if (i32.eqz (call $glintInspectClipRow (local.get $clip) (local.get $offset)
+                (i32.add (i32.add (i32.const 1) (i32.wrap_i64 (local.get $read))) (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))))
+            (then (return (i32.const -1))))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 1)))
+      (br $each)))
+    (i32.div_u (i32.load offset=4 (call $glintInspectRows (local.get $clip))) (global.get $GLINT_INSPECT_ROW_SIZE)))

@@ -1,0 +1,15 @@
+Glint implementation
+Copyright 2026 DevBlanket AB
+
+The Glint implementation (the directory implementation/ of the repository
+sandom-glint) is licensed under the GNU Affero General Public License,
+version 3 or any later version. See implementation/LICENSE. DevBlanket AB,
+the copyright owner, also offers the Glint implementation under separate
+commercial license terms.
+
+This notice does not replace the terms for third-party material. Code,
+crates, fonts and fixtures from third parties keep their own licenses and
+notices; implementation/docs/legal/ records them.
+
+The DevBlanket, Sandom and Glint names and marks are not licensed by the
+GNU Affero General Public License.

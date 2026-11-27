@@ -1,0 +1,306 @@
+  ;; The color picker's OKLCH plane on a Glint connection. Format 8 has no
+  ;; gradient kind 8: the server rasterizes each plane that a frame paints
+  ;; and sends it as an Image (remote_raster_next_plane), and the frame
+  ;; draws that image in place of the rect's fill
+  ;; (remote-raster-format.watpart, $rrfmEncodePlane). The raster follows
+  ;; the plane shader (src/shaders/rect.wgsl, sampleOklchPlane): OKLCH
+  ;; lightness from the mode's top at the top edge to 0 at the bottom,
+  ;; chroma from 0 to the plane's chroma at the right edge, transparent
+  ;; outside the mode's gamut, with lines at the gamut edges. The image is
+  ;; 8-bit sRGB with straight alpha: the wide-gamut and HDR planes clamp to
+  ;; sRGB on the client.
+
+  ;; Plane images take the decoded image indices from this base, one for
+  ;; each plane of a frame, in the order of the frame's commands.
+  (global $GLINT_PLANE_IMAGE_BASE i32 (i32.const 0x7F00))
+  (global $GLINT_PLANE_IMAGE_COUNT i32 (i32.const 256))
+  ;; A plane image has at most this many pixels on a side.
+  (global $GLINT_PLANE_IMAGE_MAX_SIDE i32 (i32.const 1024))
+  (global $GLINT_PLANE_HDR_PEAK f64 (f64.const 4.926108374384236))
+  (global $GLINT_PLANE_HDR_LIGHTNESS f64 (f64.const 1.701510580563294))
+
+  ;; VEC: the XYZ D65 of the plane point at fractions $fx, $fy of the
+  ;; origin box, for lightness top $top, chroma $chroma and hue $hue
+  ;; (radians).
+  (func $rrPlaneXyz (param $fx f64) (param $fy f64) (param $top f64) (param $chroma f64) (param $hue f64)
+    (local $c f64)
+    (local.set $c (f64.mul (local.get $chroma) (local.get $fx)))
+    (call $store_vec (call $VEC)
+      (f64.mul (local.get $top) (f64.sub (f64.const 1) (local.get $fy)))
+      (f64.mul (local.get $c) (call $cos (local.get $hue)))
+      (f64.mul (local.get $c) (call $sin (local.get $hue))))
+    (call $oklab_to_xyz_d65))
+
+  ;; How far the linear channels of XYZ $x, $y, $z in space $space (1 sRGB,
+  ;; 2 Display P3, 3 Rec. 2020) pass [0, $top]: at most 0 inside the gamut.
+  (func $rrPlaneExcess (param $x f64) (param $y f64) (param $z f64) (param $space i32) (param $top f64) (result f64)
+    (local $r f64) (local $g f64) (local $b f64)
+    (call $store_vec (call $VEC) (local.get $x) (local.get $y) (local.get $z))
+    (call $apply_matrix (select (i32.const 1) (select (i32.const 3) (i32.const 5) (i32.eq (local.get $space) (i32.const 2)))
+      (i32.eq (local.get $space) (i32.const 1))))
+    (local.set $r (call $load0 (call $VEC)))
+    (local.set $g (call $load1 (call $VEC)))
+    (local.set $b (call $load2 (call $VEC)))
+    (f64.max (f64.sub (f64.max (local.get $r) (f64.max (local.get $g) (local.get $b))) (local.get $top))
+      (f64.neg (f64.min (local.get $r) (f64.min (local.get $g) (local.get $b))))))
+
+  ;; The plane point fraction of CSS position $position on an axis of
+  ;; origin offset $offset and size $size, tiled when $tiled.
+  (func $rrPlaneFraction (param $position f64) (param $offset f64) (param $size f64) (param $tiled i32) (result f64)
+    (local $u f64)
+    (local.set $u (f64.sub (local.get $position) (local.get $offset)))
+    (if (local.get $tiled)
+      (then (local.set $u (f64.sub (local.get $u) (f64.mul (f64.floor (f64.div (local.get $u) (local.get $size))) (local.get $size))))))
+    (f64.div (local.get $u) (local.get $size)))
+
+  ;; The plane's sampling state for one raster.
+  (global $rrPlaneTop (mut f64) (f64.const 1))
+  (global $rrPlaneChroma (mut f64) (f64.const 0))
+  (global $rrPlaneHue (mut f64) (f64.const 0))
+  (global $rrPlaneOffsetX (mut f64) (f64.const 0))
+  (global $rrPlaneOffsetY (mut f64) (f64.const 0))
+  (global $rrPlaneOriginWidth (mut f64) (f64.const 1))
+  (global $rrPlaneOriginHeight (mut f64) (f64.const 1))
+  (global $rrPlaneTiled (mut i32) (i32.const 0))
+
+  ;; The gamut excess in space $space for top $top at CSS position $u, $v
+  ;; of the rect.
+  (func $rrPlaneExcessAt (param $u f64) (param $v f64) (param $space i32) (param $top f64) (result f64)
+    (call $rrPlaneXyz
+      (call $rrPlaneFraction (local.get $u) (global.get $rrPlaneOffsetX) (global.get $rrPlaneOriginWidth) (global.get $rrPlaneTiled))
+      (call $rrPlaneFraction (local.get $v) (global.get $rrPlaneOffsetY) (global.get $rrPlaneOriginHeight) (global.get $rrPlaneTiled))
+      (global.get $rrPlaneTop) (global.get $rrPlaneChroma) (global.get $rrPlaneHue))
+    (call $rrPlaneExcess (call $load0 (call $VEC)) (call $load1 (call $VEC)) (call $load2 (call $VEC)) (local.get $space) (local.get $top)))
+
+  ;; The distance in device pixels to the edge of the gamut of $space at
+  ;; top $top, from the excess at CSS position $u, $v and one device pixel
+  ;; ($step CSS px) right and down.
+  (func $rrPlaneEdge (param $u f64) (param $v f64) (param $step f64) (param $space i32) (param $top f64) (result f64)
+    (local $here f64) (local $right f64) (local $down f64)
+    (local.set $here (call $rrPlaneExcessAt (local.get $u) (local.get $v) (local.get $space) (local.get $top)))
+    (local.set $right (call $rrPlaneExcessAt (f64.add (local.get $u) (local.get $step)) (local.get $v) (local.get $space) (local.get $top)))
+    (local.set $down (call $rrPlaneExcessAt (local.get $u) (f64.add (local.get $v) (local.get $step)) (local.get $space) (local.get $top)))
+    (f64.div (local.get $here)
+      (f64.max
+        (f64.sqrt (f64.add
+          (f64.mul (f64.sub (local.get $right) (local.get $here)) (f64.sub (local.get $right) (local.get $here)))
+          (f64.mul (f64.sub (local.get $down) (local.get $here)) (f64.sub (local.get $down) (local.get $here)))))
+        (f64.const 1e-6))))
+
+  (func $rrPlaneClamp (param $value f64) (result f64)
+    (f64.min (f64.const 1) (f64.max (f64.const 0) (local.get $value))))
+
+  ;; The signed distance in CSS px from point $x, $y (relative to the
+  ;; rect's center) to the rounded rect of half size $halfWidth,
+  ;; $halfHeight with the radii at $radii (x, y of top left, top right,
+  ;; bottom right, bottom left), as roundedRectSDF in rect.wgsl.
+  (func $rrPlaneRoundedDistance (param $x f64) (param $y f64) (param $halfWidth f64) (param $halfHeight f64) (param $radii i32)
+    (result f64)
+    (local $corner i32) (local $rx f64) (local $ry f64) (local $qx f64) (local $qy f64)
+    (local $outsideX f64) (local $outsideY f64) (local $circle f64) (local $ellipse f64) (local $edge f64)
+    ;; Corner order: top left 0, top right 1, bottom right 2, bottom left 3.
+    (local.set $corner
+      (if (result i32) (f64.lt (local.get $y) (f64.const 0))
+        (then (select (i32.const 0) (i32.const 1) (f64.lt (local.get $x) (f64.const 0))))
+        (else (select (i32.const 3) (i32.const 2) (f64.lt (local.get $x) (f64.const 0))))))
+    (local.set $rx (f64.promote_f32 (f32.load (i32.add (local.get $radii) (i32.shl (local.get $corner) (i32.const 3))))))
+    (local.set $ry (f64.promote_f32 (f32.load offset=4 (i32.add (local.get $radii) (i32.shl (local.get $corner) (i32.const 3))))))
+    (local.set $qx (f64.add (f64.sub (f64.abs (local.get $x)) (local.get $halfWidth)) (local.get $rx)))
+    (local.set $qy (f64.add (f64.sub (f64.abs (local.get $y)) (local.get $halfHeight)) (local.get $ry)))
+    (local.set $outsideX (f64.max (local.get $qx) (f64.const 0)))
+    (local.set $outsideY (f64.max (local.get $qy) (f64.const 0)))
+    (local.set $circle (f64.sub
+      (f64.add (f64.sqrt (f64.add (f64.mul (local.get $outsideX) (local.get $outsideX)) (f64.mul (local.get $outsideY) (local.get $outsideY))))
+        (f64.min (f64.max (local.get $qx) (local.get $qy)) (f64.const 0)))
+      (local.get $rx)))
+    (if (f64.lt (f64.abs (f64.sub (local.get $rx) (local.get $ry))) (f64.const 1e-4)) (then (return (local.get $circle))))
+    (local.set $edge (f64.max (f64.sub (local.get $qx) (local.get $rx)) (f64.sub (local.get $qy) (local.get $ry))))
+    (if (i32.and (f64.gt (local.get $qx) (f64.const 0)) (f64.gt (local.get $qy) (f64.const 0)))
+      (then
+        (local.set $outsideX (f64.div (local.get $qx) (f64.max (local.get $rx) (f64.const 1e-6))))
+        (local.set $outsideY (f64.div (local.get $qy) (f64.max (local.get $ry) (f64.const 1e-6))))
+        (local.set $ellipse (f64.mul
+          (f64.sub (f64.sqrt (f64.add (f64.mul (local.get $outsideX) (local.get $outsideX)) (f64.mul (local.get $outsideY) (local.get $outsideY))))
+            (f64.const 1))
+          (f64.min (local.get $rx) (local.get $ry))))
+        (return (local.get $ellipse))))
+    (local.get $edge))
+
+  ;; Writes the RGBA8 raster ($width x $height pixels, straight alpha,
+  ;; encoded sRGB) of the plane of the engine rect at $command with
+  ;; gradient extension $extension, at $pixels.
+  (func $rrPlaneRaster (param $command i32) (param $extension i32) (param $width i32) (param $height i32) (param $pixels i32)
+    (local $mode i32) (local $space i32) (local $hdr i32) (local $gamutTop f64)
+    (local $rectWidth f64) (local $rectHeight f64) (local $pixelWidth f64) (local $pixelHeight f64) (local $step f64)
+    (local $i i32) (local $j i32) (local $u f64) (local $v f64) (local $edge f64) (local $alpha f64) (local $line f64)
+    (local $smaller i32) (local $r f64) (local $g f64) (local $b f64) (local $luminance f64) (local $target f64)
+    (local $mix f64) (local $at i32) (local $radii i32) (local $rounded i32) (local $distance f64)
+    (local.set $mode (i32.trunc_sat_f32_s (f32.load offset=12 (local.get $extension))))
+    (local.set $space (select (i32.const 1)
+      (select (i32.const 3) (i32.and (local.get $mode) (i32.const 3)) (i32.gt_u (i32.and (local.get $mode) (i32.const 3)) (i32.const 3)))
+      (i32.lt_u (i32.and (local.get $mode) (i32.const 3)) (i32.const 1))))
+    (local.set $hdr (i32.ne (i32.and (local.get $mode) (i32.const 4)) (i32.const 0)))
+    (global.set $rrPlaneTop (select (global.get $GLINT_PLANE_HDR_LIGHTNESS) (f64.const 1) (local.get $hdr)))
+    (local.set $gamutTop (select (global.get $GLINT_PLANE_HDR_PEAK) (f64.const 1) (local.get $hdr)))
+    (global.set $rrPlaneHue (f64.mul (f64.promote_f32 (f32.load offset=8 (local.get $extension))) (f64.const 0.017453292519943295)))
+    (global.set $rrPlaneChroma (f64.promote_f32 (f32.load offset=16 (local.get $extension))))
+    (global.set $rrPlaneOffsetX (f64.promote_f32 (f32.load offset=24 (local.get $extension))))
+    (global.set $rrPlaneOffsetY (f64.promote_f32 (f32.load offset=28 (local.get $extension))))
+    (global.set $rrPlaneOriginWidth (f64.max (f64.promote_f32 (f32.load offset=32 (local.get $extension))) (f64.const 1e-6)))
+    (global.set $rrPlaneOriginHeight (f64.max (f64.promote_f32 (f32.load offset=36 (local.get $extension))) (f64.const 1e-6)))
+    (global.set $rrPlaneTiled (i32.and (i32.load8_u offset=2 (local.get $extension)) (global.get $renderer_engine_GRADIENT_FLAG_TILED)))
+    (local.set $rectWidth (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_W)))))
+    (local.set $rectHeight (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_H)))))
+    (local.set $pixelWidth (f64.div (local.get $rectWidth) (f64.convert_i32_u (local.get $width))))
+    (local.set $pixelHeight (f64.div (local.get $rectHeight) (f64.convert_i32_u (local.get $height))))
+    ;; One device pixel, in CSS px.
+    (local.set $step (f64.min (local.get $pixelWidth) (local.get $pixelHeight)))
+    (local.set $radii (i32.add (local.get $command) (global.get $renderer_engine_CMD_RECT_OFFSET_RADIUS_TOP_LEFT_X)))
+    (local.set $rounded (i32.const 0))
+    (block $checked (loop $radius
+      (br_if $checked (i32.ge_u (local.get $i) (i32.const 8)))
+      (if (f32.gt (f32.load (i32.add (local.get $radii) (i32.shl (local.get $i) (i32.const 2)))) (f32.const 0))
+        (then (local.set $rounded (i32.const 1))))
+      (local.set $i (i32.add (local.get $i) (i32.const 1)))
+      (br $radius)))
+    (local.set $at (local.get $pixels))
+    (local.set $j (i32.const 0))
+    (block $rowsDone (loop $rows
+      (br_if $rowsDone (i32.ge_u (local.get $j) (local.get $height)))
+      (local.set $v (f64.mul (f64.add (f64.convert_i32_u (local.get $j)) (f64.const 0.5)) (local.get $pixelHeight)))
+      (local.set $i (i32.const 0))
+      (block $columnsDone (loop $columns
+        (br_if $columnsDone (i32.ge_u (local.get $i) (local.get $width)))
+        (local.set $u (f64.mul (f64.add (f64.convert_i32_u (local.get $i)) (f64.const 0.5)) (local.get $pixelWidth)))
+        (local.set $edge (call $rrPlaneEdge (local.get $u) (local.get $v) (local.get $step) (local.get $space) (local.get $gamutTop)))
+        (local.set $alpha (call $rrPlaneClamp (f64.sub (f64.const 0.5) (local.get $edge))))
+        (local.set $line (call $rrPlaneClamp (f64.sub (f64.const 1) (f64.abs (f64.add (local.get $edge) (f64.const 1))))))
+        (local.set $smaller (i32.const 1))
+        (block $smallerDone (loop $smallerSpaces
+          (br_if $smallerDone (i32.ge_u (local.get $smaller) (local.get $space)))
+          (local.set $line (f64.max (local.get $line)
+            (call $rrPlaneClamp (f64.sub (f64.const 1) (f64.abs
+              (call $rrPlaneEdge (local.get $u) (local.get $v) (local.get $step) (local.get $smaller) (local.get $gamutTop)))))))
+          (local.set $smaller (i32.add (local.get $smaller) (i32.const 1)))
+          (br $smallerSpaces)))
+        (if (local.get $hdr)
+          (then (local.set $line (f64.max (local.get $line)
+            (call $rrPlaneClamp (f64.sub (f64.const 1) (f64.abs
+              (call $rrPlaneEdge (local.get $u) (local.get $v) (local.get $step) (local.get $space) (f64.const 1)))))))))
+        ;; The linear sRGB of the point.
+        (drop (call $rrPlaneExcessAt (local.get $u) (local.get $v) (i32.const 1) (f64.const 1)))
+        (local.set $r (call $load0 (call $VEC)))
+        (local.set $g (call $load1 (call $VEC)))
+        (local.set $b (call $load2 (call $VEC)))
+        (local.set $luminance (f64.add (f64.add
+          (f64.mul (call $rrPlaneClamp (local.get $r)) (f64.const 0.2126))
+          (f64.mul (call $rrPlaneClamp (local.get $g)) (f64.const 0.7152)))
+          (f64.mul (call $rrPlaneClamp (local.get $b)) (f64.const 0.0722))))
+        (local.set $target (select (f64.const 0) (f64.const 1) (f64.gt (local.get $luminance) (f64.const 0.3))))
+        (local.set $mix (f64.mul (local.get $line) (f64.const 0.85)))
+        (local.set $r (f64.add (local.get $r) (f64.mul (f64.sub (local.get $target) (local.get $r)) (local.get $mix))))
+        (local.set $g (f64.add (local.get $g) (f64.mul (f64.sub (local.get $target) (local.get $g)) (local.get $mix))))
+        (local.set $b (f64.add (local.get $b) (f64.mul (f64.sub (local.get $target) (local.get $b)) (local.get $mix))))
+        ;; Rounded corners: the coverage of the pixel center.
+        (if (local.get $rounded)
+          (then
+            (local.set $distance (call $rrPlaneRoundedDistance
+              (f64.sub (local.get $u) (f64.mul (local.get $rectWidth) (f64.const 0.5)))
+              (f64.sub (local.get $v) (f64.mul (local.get $rectHeight) (f64.const 0.5)))
+              (f64.mul (local.get $rectWidth) (f64.const 0.5)) (f64.mul (local.get $rectHeight) (f64.const 0.5)) (local.get $radii)))
+            (local.set $alpha (f64.mul (local.get $alpha)
+              (call $rrPlaneClamp (f64.sub (f64.const 0.5) (f64.div (local.get $distance) (local.get $step))))))))
+        (i32.store8 (local.get $at) (i32.trunc_sat_f64_u (f64.nearest (f64.mul (call $srgb_encode (call $rrPlaneClamp (local.get $r))) (f64.const 255)))))
+        (i32.store8 offset=1 (local.get $at) (i32.trunc_sat_f64_u (f64.nearest (f64.mul (call $srgb_encode (call $rrPlaneClamp (local.get $g))) (f64.const 255)))))
+        (i32.store8 offset=2 (local.get $at) (i32.trunc_sat_f64_u (f64.nearest (f64.mul (call $srgb_encode (call $rrPlaneClamp (local.get $b))) (f64.const 255)))))
+        (i32.store8 offset=3 (local.get $at) (i32.trunc_sat_f64_u (f64.nearest (f64.mul (local.get $alpha) (f64.const 255)))))
+        (local.set $at (i32.add (local.get $at) (i32.const 4)))
+        (local.set $i (i32.add (local.get $i) (i32.const 1)))
+        (br $columns)))
+      (local.set $j (i32.add (local.get $j) (i32.const 1)))
+      (br $rows))))
+
+  ;; The pixel size on one side of a plane image: the rect side $css at
+  ;; device scale $scale, at least 1 and at most the maximum side.
+  (func $rrPlaneSide (param $css f64) (param $scale f64) (result i32)
+    (i32.trunc_sat_f64_u (f64.min (f64.convert_i32_u (global.get $GLINT_PLANE_IMAGE_MAX_SIDE))
+      (f64.max (f64.const 1) (f64.nearest (f64.mul (local.get $css) (local.get $scale)))))))
+
+  ;; Server, resources phase: the next plane that the pending frame paints
+  ;; and that the client lacks, with its Image message pending (the host
+  ;; finishes it as an image), or -1 when none remains. A plane image is
+  ;; the same while its size, the device scale and the plane's parameters
+  ;; stay the same; a plane that a frame no longer paints leaves through
+  ;; remote_raster_next_release.
+  (func (export "remote_raster_next_plane") (param $state i32) (result i32)
+    (local $span i32) (local $base i32) (local $at i32) (local $end i32) (local $size i32) (local $extension i32)
+    (local $ordinal i32) (local $configuration i32) (local $scale f64) (local $width i32) (local $height i32)
+    (local $scratch i32) (local $token i32) (local $hash i64) (local $present i32) (local $pixels i32)
+    (local.set $span (call $remoteRasterSpan (local.get $state)
+      (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+    (local.set $base (i32.load (local.get $span)))
+    (local.set $end (i32.add (local.get $base) (i32.load offset=4 (local.get $span))))
+    (local.set $at (i32.add (local.get $base) (i32.load (i32.add (local.get $state) (global.get $remoteRasterPlaneCursor)))))
+    (local.set $ordinal (i32.load (i32.add (local.get $state) (global.get $remoteRasterPlaneOrdinal))))
+    (local.set $configuration (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterLastConfiguration)))
+    (if (i32.lt_u (i32.load offset=4 (local.get $configuration)) (i32.const 12))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0)
+        (i32.load offset=4 (local.get $configuration))))))
+    (local.set $scale (f64.promote_f32 (f32.load offset=8 (i32.load (local.get $configuration)))))
+    (block $done (loop $commands
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $size (call $renderer_engine_rasterCommandSize (local.get $at) (i32.sub (local.get $end) (local.get $at))))
+      (if (i32.eqz (local.get $size))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND)
+          (i32.sub (local.get $at) (local.get $base)) (i32.load8_u (local.get $at))))))
+      (local.set $extension (call $rrfmPlaneImageExtension (local.get $at)))
+      (if (local.get $extension)
+        (then
+          (if (i32.ge_u (local.get $ordinal) (global.get $GLINT_PLANE_IMAGE_COUNT))
+            (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND)
+              (i32.sub (local.get $at) (local.get $base)) (local.get $ordinal)))))
+          (local.set $width (call $rrPlaneSide
+            (f64.promote_f32 (f32.load (i32.add (local.get $at) (global.get $renderer_engine_CMD_RECT_OFFSET_W)))) (local.get $scale)))
+          (local.set $height (call $rrPlaneSide
+            (f64.promote_f32 (f32.load (i32.add (local.get $at) (global.get $renderer_engine_CMD_RECT_OFFSET_H)))) (local.get $scale)))
+          ;; The token: a hash of the pixel size, the rect size and radii,
+          ;; and the plane's parameters (gradient extension bytes 2 to 39).
+          (local.set $scratch (call $tryAllocate (i32.const 88)))
+          (if (i32.eqz (local.get $scratch)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+          (i32.store (local.get $scratch) (local.get $width))
+          (i32.store offset=4 (local.get $scratch) (local.get $height))
+          (memory.copy (i32.add (local.get $scratch) (i32.const 8)) (i32.add (local.get $at) (global.get $renderer_engine_CMD_RECT_OFFSET_W)) (i32.const 8))
+          (memory.copy (i32.add (local.get $scratch) (i32.const 16))
+            (i32.add (local.get $at) (global.get $renderer_engine_CMD_RECT_OFFSET_RADIUS_TOP_LEFT_X)) (i32.const 32))
+          (memory.copy (i32.add (local.get $scratch) (i32.const 48)) (i32.add (local.get $extension) (i32.const 2)) (i32.const 38))
+          (local.set $hash (call $remoteRasterHash (local.get $scratch) (i32.const 86)))
+          (call $free (local.get $scratch))
+          (local.set $token (i32.xor (i32.wrap_i64 (local.get $hash)) (i32.wrap_i64 (i64.shr_u (local.get $hash) (i64.const 32)))))
+          (local.set $present (call $remoteRasterImagePresent (local.get $state)
+            (i32.add (global.get $GLINT_PLANE_IMAGE_BASE) (local.get $ordinal)) (local.get $token) (global.get $REMOTE_RASTER_ENTRY_DECODED)))
+          (if (i32.lt_s (local.get $present) (i32.const 0)) (then (return (i32.const -1))))
+          (local.set $ordinal (i32.add (local.get $ordinal) (i32.const 1)))
+          (local.set $at (i32.add (local.get $at) (local.get $size)))
+          (if (local.get $present)
+            (then
+              (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneCursor)) (i32.sub (local.get $at) (local.get $base)))
+              (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneOrdinal)) (local.get $ordinal))
+              ;; 8-bit RGBA, straight alpha, encoded sRGB, 203 cd/m² white.
+              (local.set $pixels (call $remoteRasterImageWrite (local.get $state)
+                (i32.add (global.get $GLINT_PLANE_IMAGE_BASE) (i32.sub (local.get $ordinal) (i32.const 1)))
+                (global.get $REMOTE_RASTER_IMAGE_DECODED) (i32.const 0)
+                (f64.const 0) (f64.const 0) (f64.const 0) (f64.const 0) (f64.const 0)
+                (local.get $width) (local.get $height) (i32.shl (local.get $width) (i32.const 2))
+                (i32.const 3) (i32.const 0) (i32.const 8) (i32.const 1) (i32.const 0) (i32.const 0)
+                (f64.const nan) (f64.const 203) (i32.const 0)
+                (i32.shl (i32.mul (local.get $width) (local.get $height)) (i32.const 2))))
+              (if (i32.eqz (local.get $pixels)) (then (return (i32.const -1))))
+              (call $rrPlaneRaster (i32.sub (local.get $at) (local.get $size)) (local.get $extension)
+                (local.get $width) (local.get $height) (local.get $pixels))
+              (return (i32.const 1))))
+          (br $commands)))
+      (local.set $at (i32.add (local.get $at) (local.get $size)))
+      (br $commands)))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneCursor)) (i32.sub (local.get $end) (local.get $base)))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneOrdinal)) (local.get $ordinal))
+    (i32.const -1))

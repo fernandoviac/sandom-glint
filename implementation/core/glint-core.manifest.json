@@ -1,0 +1,16 @@
+{
+  "kind": "sandom/renderer-core-extension-manifest",
+  "version": 1,
+  "module": "glint-core",
+  "components": [
+    "remote-raster.watpart",
+    "remote-raster-fonts.watpart",
+    "remote-raster-input.watpart",
+    "remote-raster-color.watpart",
+    "remote-raster-format.watpart",
+    "remote-raster-plane.watpart",
+    "remote-raster-clip.watpart",
+    "remote-raster-clip-segments.watpart",
+    "remote-raster-inspect.watpart"
+  ]
+}
