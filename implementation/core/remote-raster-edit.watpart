@@ -1,0 +1,1166 @@
+  ;; Edits of Glint clips (sandom-glint implementation/editor/README.md,
+  ;; "Edit operations"). An editor session holds the source clips and a list
+  ;; of edit operations. The source clip of the document is slot 0; a clip
+  ;; that the host opens later in the session is a slot from which the host
+  ;; copies frames. The session applies the operations to a timeline of
+  ;; frames, writes new clip bytes from the timeline, and opens them with the
+  ;; clip reader. A result that does not open fails the operation with the
+  ;; error of the reader, and the session keeps the last valid bytes. Undo
+  ;; removes the last applied operation, and redo applies it again.
+  ;;
+  ;; The timeline is a list of entries: the slot and the frame number of a
+  ;; frame of a source clip, its duration (the time to the next frame), and
+  ;; the name of a segment that starts at it. The writer writes each frame
+  ;; after the frame that preceded it in its source clip as the source wrote
+  ;; it, a Delta stays a Delta. Each other frame becomes a keyframe point:
+  ;; the writer writes the Resource records that define the connection of
+  ;; the source clip at that frame, and a Keyframe of the six streams of the
+  ;; frame, which the session builds from the Delta chain of the source.
+  ;;
+  ;; The resources that a clip numbers by the order of their messages (Font,
+  ;; Glyphs, Color glyph, Variation, Canvas data, a Path of kind 1) go into
+  ;; the result in the order of their source. A slot whose numbered
+  ;; resources are the first resources of the result, byte for byte, adds its
+  ;; further resources after them; a slot whose numbered resources differ
+  ;; fails with error 38.
+  ;;
+  ;; The session reads clips of codec none, the codec of each clip that a
+  ;; recorder writes, and writes clips of codec none. A clip of another codec
+  ;; is error 15.
+
+  ;; Edit operations.
+  (global $GLINT_EDIT_DELETE i32 (i32.const 1))
+  (global $GLINT_EDIT_PASTE i32 (i32.const 2))
+  (global $GLINT_EDIT_SPLIT i32 (i32.const 3))
+  (global $GLINT_EDIT_MOVE i32 (i32.const 4))
+  (global $GLINT_EDIT_RETIME i32 (i32.const 5))
+  ;; A paste of frames whose numbered resources differ from those of the
+  ;; result: the value is the number of the first numbered resource that
+  ;; differs, the offset the offset of its Resource record in its clip.
+  (global $REMOTE_RASTER_ERROR_EDIT_RESOURCES i32 (i32.const 38)) (; host ;)
+  ;; The duration of a last frame whose clip has no frame before it, in
+  ;; microseconds: one frame at 60 frames a second.
+  (global $glintEditFrameDuration f64 (f64.const 16667))
+
+  ;; Session state. The error fields are those of an endpoint, at 0 to 11.
+  (global $glintEditStateSize i32 (i32.const 288))
+  ;; The slots: rows of $glintEditSlotRow bytes.
+  (global $glintEditSlots i32 (i32.const 12))
+  ;; The operations: rows of $glintEditOperationRow bytes, and the count of
+  ;; those that apply.
+  (global $glintEditOperations i32 (i32.const 24))
+  (global $glintEditApplied i32 (i32.const 36))
+  ;; The clipboard: timeline entries.
+  (global $glintEditClipboard i32 (i32.const 40))
+  ;; The timeline of the valid result, and the timeline that an operation
+  ;; builds.
+  (global $glintEditTimeline i32 (i32.const 52))
+  (global $glintEditDraft i32 (i32.const 64))
+  ;; The clip state of the valid result (a reader of its bytes), and the clip
+  ;; that the writer writes.
+  (global $glintEditResult i32 (i32.const 76))
+  (global $glintEditWriter i32 (i32.const 80))
+  ;; A reader that the host fills for the next slot.
+  (global $glintEditPending i32 (i32.const 84))
+  ;; The six streams of two frames: six spans each.
+  (global $glintEditStreams i32 (i32.const 88))
+  (global $glintEditBaseStreams i32 (i32.const 160))
+  ;; A message that the writer builds.
+  (global $glintEditMessage i32 (i32.const 232))
+  ;; The writer's resource key table: for each key the slot (bits 24 to 31)
+  ;; and the record number + 1 (bits 0 to 23) that holds it; 0 for none.
+  ;; Its address, and a second table for the keys of a source frame.
+  (global $glintEditKeys i32 (i32.const 244))
+  (global $glintEditSourceKeys i32 (i32.const 248))
+  ;; The numbered resources of the result: the address of the message of
+  ;; each, in result order (a span); the count of Resource records that the
+  ;; writer wrote; 1 after the writer wrote the first Configuration.
+  (global $glintEditNumbered i32 (i32.const 252))
+  (global $glintEditResourceCount i32 (i32.const 264))
+  (global $glintEditConfigured i32 (i32.const 268))
+  ;; A slot row: its reader (u32), its frames (a span of frame rows), the
+  ;; number of its next Resource record that the writer has not passed
+  ;; (u32 at 16), and the number of its numbered resources that the writer
+  ;; has passed (u32 at 20).
+  (global $glintEditSlotRow i32 (i32.const 32))
+  ;; A frame row: the offset of its Frame record (u32), the number of
+  ;; Resource records before it (u32 at 4), its presentation time (f64 at 8),
+  ;; its message kind (u32 at 16), the offset of the Segment record of its
+  ;; records (u32 at 20, 0 for none), the offset of the Hotspots record of its
+  ;; records (u32 at 24, 0 for none), and the offset of the Hotspots record
+  ;; that lists its hotspots (u32 at 28, 0 for none).
+  (global $glintEditFrameRow i32 (i32.const 32))
+  ;; A timeline entry: its slot (u32), its frame number (u32 at 4), its
+  ;; duration (f64 at 8), and the address (u32 at 16) and the byte length
+  ;; (u32 at 20) of the name of the segment that starts at it; length 0 for
+  ;; none.
+  (global $glintEditEntry i32 (i32.const 24))
+  ;; An operation row: its kind (u32), its first entry (u32 at 4), its entry
+  ;; count (u32 at 8), its target (u32 at 12), its factor (f64 at 16), and
+  ;; the address (u32 at 24) and the byte length (u32 at 28) of the bytes
+  ;; that it owns: the entries of a paste or the name of a split.
+  (global $glintEditOperationRow i32 (i32.const 32))
+
+  (func $glintEditSpan (param $session i32) (param $field i32) (result i32)
+    (i32.add (local.get $session) (local.get $field)))
+
+  (func $glintEditField (param $session i32) (param $field i32) (result i32)
+    (i32.load (i32.add (local.get $session) (local.get $field))))
+
+  (func $glintEditSetField (param $session i32) (param $field i32) (param $value i32)
+    (i32.store (i32.add (local.get $session) (local.get $field)) (local.get $value)))
+
+  ;; Copies the error of clip $clip into the session. Returns -1.
+  (func $glintEditClipFailed (param $session i32) (param $clip i32) (result i32)
+    (memory.copy (local.get $session) (local.get $clip) (i32.const 12))
+    (i32.const -1))
+
+  (func $glintEditSlot (param $session i32) (param $slot i32) (result i32)
+    (i32.add (i32.load (call $glintEditSpan (local.get $session) (global.get $glintEditSlots)))
+      (i32.mul (local.get $slot) (global.get $glintEditSlotRow))))
+
+  (func $glintEditSlotCount (param $session i32) (result i32)
+    (i32.div_u (i32.load offset=4 (call $glintEditSpan (local.get $session) (global.get $glintEditSlots))) (global.get $glintEditSlotRow)))
+
+  (func $glintEditFrameCountOf (param $row i32) (result i32)
+    (i32.div_u (i32.load offset=8 (local.get $row)) (global.get $glintEditFrameRow)))
+
+  ;; The frame row $frame of slot row $row.
+  (func $glintEditFrame (param $row i32) (param $frame i32) (result i32)
+    (i32.add (i32.load offset=4 (local.get $row)) (i32.mul (local.get $frame) (global.get $glintEditFrameRow))))
+
+  ;; The address of the clip bytes of a slot's reader.
+  (func $glintEditBase (param $row i32) (result i32)
+    (call $remoteRasterClipBase (i32.load (local.get $row))))
+
+  ;; The message of the Resource record of number $number of slot row $row.
+  (func $glintEditResourceMessage (param $row i32) (param $number i32) (result i32)
+    (local $reader i32)
+    (local.set $reader (i32.load (local.get $row)))
+    (call $remoteRasterClipMessageBody (i32.add (call $remoteRasterClipBase (local.get $reader))
+      (i32.load (i32.add (i32.load (call $remoteRasterClipSpan (local.get $reader) (global.get $remoteRasterClipResources)))
+        (i32.shl (local.get $number) (i32.const 2)))))))
+
+  ;; The message of the Frame record at clip offset $offset of slot row $row:
+  ;; after the record's kind, its body length and the presentation time.
+  (func $glintEditFrameMessage (param $row i32) (param $offset i32) (result i32)
+    (i32.add (call $remoteRasterClipMessageBody (i32.add (call $glintEditBase (local.get $row)) (local.get $offset))) (i32.const 8)))
+
+  ;; The byte length of the complete message at $message.
+  (func $glintEditMessageLength (param $message i32) (result i32)
+    (local $body i32) (local $length i32) (local $shift i32) (local $at i32) (local $byte i32)
+    (local.set $at (i32.add (local.get $message) (i32.const 1)))
+    (block $done (loop $varint
+      (local.set $byte (i32.load8_u (local.get $at)))
+      (local.set $length (i32.or (local.get $length) (i32.shl (i32.and (local.get $byte) (i32.const 0x7f)) (local.get $shift))))
+      (local.set $shift (i32.add (local.get $shift) (i32.const 7)))
+      (local.set $at (i32.add (local.get $at) (i32.const 1)))
+      (br_if $varint (i32.and (local.get $byte) (i32.const 0x80)))))
+    (i32.add (i32.sub (local.get $at) (local.get $message)) (local.get $length)))
+
+  ;; Byte equality of the complete messages at $left and $right.
+  (func $glintEditSameMessage (param $left i32) (param $right i32) (result i32)
+    (local $length i32) (local $index i32)
+    (local.set $length (call $glintEditMessageLength (local.get $left)))
+    (if (i32.ne (local.get $length) (call $glintEditMessageLength (local.get $right))) (then (return (i32.const 0))))
+    (block $differs (loop $compare
+      (if (i32.ge_u (local.get $index) (local.get $length)) (then (return (i32.const 1))))
+      (br_if $differs (i32.ne (i32.load8_u (i32.add (local.get $left) (local.get $index)))
+        (i32.load8_u (i32.add (local.get $right) (local.get $index)))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $compare)))
+    (i32.const 0))
+
+  ;; ---------------------------------------------------------------------
+  ;; Session and slots.
+
+  (func (export "remote_raster_edit_create") (result i32)
+    (local $session i32) (local $keys i32)
+    (local.set $session (call $tryAllocate (global.get $glintEditStateSize)))
+    (if (i32.eqz (local.get $session)) (then (unreachable)))
+    (memory.fill (local.get $session) (i32.const 0) (global.get $glintEditStateSize))
+    (local.set $keys (i32.shl (call $remoteRasterClipKeyCount) (i32.const 2)))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditKeys) (call $tryAllocate (local.get $keys)))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditSourceKeys) (call $tryAllocate (local.get $keys)))
+    (if (i32.or (i32.eqz (call $glintEditField (local.get $session) (global.get $glintEditKeys)))
+          (i32.eqz (call $glintEditField (local.get $session) (global.get $glintEditSourceKeys))))
+      (then (unreachable)))
+    (local.get $session))
+
+  ;; Frees the spans of the six streams at $streams.
+  (func $glintEditFreeStreams (param $streams i32)
+    (local $stream i32)
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $stream) (i32.const 6)))
+      (call $free (i32.load (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12)))))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $each))))
+
+  ;; Frees the bytes that the operations from row $first on own, and
+  ;; removes those operations.
+  (func $glintEditDropOperations (param $session i32) (param $first i32)
+    (local $span i32) (local $row i32)
+    (local.set $span (call $glintEditSpan (local.get $session) (global.get $glintEditOperations)))
+    (local.set $row (local.get $first))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (i32.mul (local.get $row) (global.get $glintEditOperationRow)) (i32.load offset=4 (local.get $span))))
+      (call $free (i32.load offset=24 (i32.add (i32.load (local.get $span)) (i32.mul (local.get $row) (global.get $glintEditOperationRow)))))
+      (local.set $row (i32.add (local.get $row) (i32.const 1)))
+      (br $each)))
+    (i32.store offset=4 (local.get $span) (i32.mul (local.get $first) (global.get $glintEditOperationRow))))
+
+  (func (export "remote_raster_edit_destroy") (param $session i32)
+    (local $slot i32) (local $row i32)
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $slot) (call $glintEditSlotCount (local.get $session))))
+      (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+      (call $remoteRasterClipDestroy (i32.load (local.get $row)))
+      (call $free (i32.load offset=4 (local.get $row)))
+      (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
+      (br $each)))
+    (call $glintEditDropOperations (local.get $session) (i32.const 0))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditSlots)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditOperations)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditClipboard)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditTimeline)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditDraft)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditMessage)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditNumbered)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditKeys)))
+    (call $free (call $glintEditField (local.get $session) (global.get $glintEditSourceKeys)))
+    (call $glintEditFreeStreams (call $glintEditSpan (local.get $session) (global.get $glintEditStreams)))
+    (call $glintEditFreeStreams (call $glintEditSpan (local.get $session) (global.get $glintEditBaseStreams)))
+    (if (call $glintEditField (local.get $session) (global.get $glintEditResult))
+      (then (call $remoteRasterClipDestroy (call $glintEditField (local.get $session) (global.get $glintEditResult)))))
+    (if (call $glintEditField (local.get $session) (global.get $glintEditPending))
+      (then (call $remoteRasterClipDestroy (call $glintEditField (local.get $session) (global.get $glintEditPending)))))
+    (call $free (local.get $session)))
+
+  ;; The span that the host copies the next source clip into: $length bytes.
+  ;; Returns its address, or 0 with error 9.
+  (func (export "remote_raster_edit_input") (param $session i32) (param $length i32) (result i32)
+    (local $reader i32) (local $pointer i32)
+    (local.set $reader (call $glintEditField (local.get $session) (global.get $glintEditPending)))
+    (if (i32.eqz (local.get $reader))
+      (then
+        (local.set $reader (call $remoteRasterClipCreate))
+        (call $glintEditSetField (local.get $session) (global.get $glintEditPending) (local.get $reader))))
+    (i32.store offset=4 (call $remoteRasterClipSpan (local.get $reader) (global.get $remoteRasterClipBytes)) (i32.const 0))
+    (local.set $pointer (call $remoteRasterAppend (call $remoteRasterClipSpan (local.get $reader) (global.get $remoteRasterClipBytes))
+      (local.get $length)))
+    (if (i32.eqz (local.get $pointer))
+      (then (drop (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $length)))))
+    (local.get $pointer))
+
+  ;; Opens the clip in the input span as the next slot. The first slot is the
+  ;; document: the session writes its result, the clip as the session writes
+  ;; it. Returns the slot number, or -1 with the error of the reader, error
+  ;; 15 for a clip of a codec other than none, or the error of the result.
+  (func (export "remote_raster_edit_open") (param $session i32) (result i32)
+    (local $reader i32) (local $row i32) (local $slot i32)
+    (local.set $reader (call $glintEditField (local.get $session) (global.get $glintEditPending)))
+    (if (i32.eqz (local.get $reader))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0) (i32.const 0)))))
+    (if (i32.lt_s (call $remoteRasterClipOpen (local.get $reader)) (i32.const 0))
+      (then (return (call $glintEditClipFailed (local.get $session) (local.get $reader)))))
+    (if (i32.ne (call $remoteRasterClipField (local.get $reader) (global.get $remoteRasterClipCodec)) (global.get $REMOTE_RASTER_CODEC_NONE))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_CODEC)
+        (global.get $remoteRasterClipHeaderCodec) (call $remoteRasterClipField (local.get $reader) (global.get $remoteRasterClipCodec))))))
+    (local.set $slot (call $glintEditSlotCount (local.get $session)))
+    (local.set $row (call $remoteRasterAppend (call $glintEditSpan (local.get $session) (global.get $glintEditSlots)) (global.get $glintEditSlotRow)))
+    (if (i32.eqz (local.get $row)) (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+    (memory.fill (local.get $row) (i32.const 0) (global.get $glintEditSlotRow))
+    (i32.store (local.get $row) (local.get $reader))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditPending) (i32.const 0))
+    (if (i32.lt_s (call $glintEditFrames (local.get $session) (local.get $row)) (i32.const 0)) (then (return (i32.const -1))))
+    (if (i32.eqz (local.get $slot))
+      (then (if (i32.lt_s (call $glintEditApply (local.get $session) (i32.const 0)) (i32.const 0)) (then (return (i32.const -1))))))
+    (local.get $slot))
+
+  ;; The frame rows of the open clip of slot row $row. Returns 1, or -1.
+  (func $glintEditFrames (param $session i32) (param $row i32) (result i32)
+    (local $reader i32) (local $base i32) (local $at i32) (local $end i32) (local $kind i32) (local $read i64) (local $body i32)
+    (local $resources i32) (local $segment i32) (local $group i32) (local $listed i32) (local $frame i32)
+    (local.set $reader (i32.load (local.get $row)))
+    (local.set $base (call $remoteRasterClipBase (local.get $reader)))
+    (local.set $end (call $remoteRasterClipField (local.get $reader) (global.get $remoteRasterClipRecordsEnd)))
+    (local.set $at (global.get $REMOTE_RASTER_CLIP_HEADER_SIZE))
+    (block $done (loop $records
+      (br_if $done (i32.ge_u (local.get $at) (local.get $end)))
+      (local.set $kind (i32.load8_u (i32.add (local.get $base) (local.get $at))))
+      (local.set $read (call $remoteRasterReadVarint (local.get $session) (i32.add (i32.add (local.get $base) (local.get $at)) (i32.const 1))
+        (i32.add (local.get $base) (local.get $end))))
+      (local.set $body (i32.add (i32.add (local.get $at) (i32.const 1)) (i32.wrap_i64 (local.get $read))))
+      (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_RESOURCE))
+        (then (local.set $resources (i32.add (local.get $resources) (i32.const 1)))))
+      (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_SEGMENT)) (then (local.set $segment (local.get $at))))
+      (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_HOTSPOTS))
+        (then (local.set $group (local.get $at)) (local.set $listed (local.get $at))))
+      (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CLIP_RECORD_FRAME))
+        (then
+          (local.set $frame (call $remoteRasterAppend (i32.add (local.get $row) (i32.const 4)) (global.get $glintEditFrameRow)))
+          (if (i32.eqz (local.get $frame)) (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+          (i32.store (local.get $frame) (local.get $at))
+          (i32.store offset=4 (local.get $frame) (local.get $resources))
+          (f64.store offset=8 (local.get $frame) (f64.convert_i64_u (i64.load align=1 (i32.add (local.get $base) (local.get $body)))))
+          (i32.store offset=16 (local.get $frame) (i32.load8_u (i32.add (i32.add (local.get $base) (local.get $body)) (i32.const 8))))
+          (i32.store offset=20 (local.get $frame) (local.get $segment))
+          (i32.store offset=24 (local.get $frame) (local.get $group))
+          (i32.store offset=28 (local.get $frame) (local.get $listed))
+          (local.set $segment (i32.const 0))
+          (local.set $group (i32.const 0))))
+      (local.set $at (i32.add (local.get $body) (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32)))))
+      (br $records)))
+    (i32.const 1))
+
+  ;; ---------------------------------------------------------------------
+  ;; The timeline.
+
+  (func $glintEditEntryCount (param $span i32) (result i32)
+    (i32.div_u (i32.load offset=4 (local.get $span)) (global.get $glintEditEntry)))
+
+  (func $glintEditEntryAt (param $span i32) (param $index i32) (result i32)
+    (i32.add (i32.load (local.get $span)) (i32.mul (local.get $index) (global.get $glintEditEntry))))
+
+  ;; The duration of frame $frame of slot row $row: the time to its next
+  ;; frame; for the last frame, the time to the end of its clip, else (a
+  ;; clip that ends at its last frame) the duration of the frame before it.
+  (func $glintEditDuration (param $row i32) (param $frame i32) (result f64)
+    (local $count i32) (local $toEnd f64)
+    (local.set $count (call $glintEditFrameCountOf (local.get $row)))
+    (if (i32.lt_u (i32.add (local.get $frame) (i32.const 1)) (local.get $count))
+      (then (return (f64.sub (f64.load offset=8 (call $glintEditFrame (local.get $row) (i32.add (local.get $frame) (i32.const 1))))
+        (f64.load offset=8 (call $glintEditFrame (local.get $row) (local.get $frame)))))))
+    (local.set $toEnd (f64.sub (f64.load (i32.add (i32.load (local.get $row)) (global.get $remoteRasterClipDuration)))
+      (f64.load offset=8 (call $glintEditFrame (local.get $row) (local.get $frame)))))
+    (if (f64.gt (local.get $toEnd) (f64.const 0)) (then (return (local.get $toEnd))))
+    (if (local.get $frame)
+      (then (return (f64.sub (f64.load offset=8 (call $glintEditFrame (local.get $row) (local.get $frame)))
+        (f64.load offset=8 (call $glintEditFrame (local.get $row) (i32.sub (local.get $frame) (i32.const 1))))))))
+    (global.get $glintEditFrameDuration))
+
+  ;; Appends to span $span the entries of frames $first to $first + $count - 1
+  ;; of slot $slot, with the names of their segments when $named is 1.
+  ;; Returns 1, or -1.
+  (func $glintEditSourceEntries (param $session i32) (param $span i32) (param $slot i32) (param $first i32) (param $count i32)
+    (param $named i32) (result i32)
+    (local $row i32) (local $frame i32) (local $entry i32) (local $segment i32) (local $read i64) (local $base i32)
+    (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+    (local.set $base (call $glintEditBase (local.get $row)))
+    (local.set $frame (local.get $first))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $frame) (i32.add (local.get $first) (local.get $count))))
+      (local.set $entry (call $remoteRasterAppend (local.get $span) (global.get $glintEditEntry)))
+      (if (i32.eqz (local.get $entry)) (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+      (i32.store (local.get $entry) (local.get $slot))
+      (i32.store offset=4 (local.get $entry) (local.get $frame))
+      (f64.store offset=8 (local.get $entry) (call $glintEditDuration (local.get $row) (local.get $frame)))
+      (i64.store offset=16 (local.get $entry) (i64.const 0))
+      (local.set $segment (i32.load offset=20 (call $glintEditFrame (local.get $row) (local.get $frame))))
+      (if (i32.and (local.get $named) (i32.ne (local.get $segment) (i32.const 0)))
+        (then
+          (local.set $read (call $remoteRasterReadVarint (local.get $session) (i32.add (i32.add (local.get $base) (local.get $segment)) (i32.const 1))
+            (i32.add (i32.add (local.get $base) (local.get $segment)) (i32.const 6))))
+          (i32.store offset=16 (local.get $entry) (i32.add (i32.add (i32.add (local.get $base) (local.get $segment)) (i32.const 1))
+            (i32.wrap_i64 (local.get $read))))
+          (i32.store offset=20 (local.get $entry) (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))))
+      (local.set $frame (i32.add (local.get $frame) (i32.const 1)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; Inserts $count entries from $source at entry $at of span $span.
+  ;; Returns 1, or 0 when the allocation fails.
+  (func $glintEditInsert (param $span i32) (param $at i32) (param $source i32) (param $count i32) (result i32)
+    (local $bytes i32) (local $length i32) (local $place i32)
+    (local.set $bytes (i32.mul (local.get $count) (global.get $glintEditEntry)))
+    (local.set $length (i32.load offset=4 (local.get $span)))
+    (if (i32.eqz (call $remoteRasterAppend (local.get $span) (local.get $bytes))) (then (return (i32.const 0))))
+    (local.set $place (call $glintEditEntryAt (local.get $span) (local.get $at)))
+    (memory.copy (i32.add (local.get $place) (local.get $bytes)) (local.get $place)
+      (i32.sub (local.get $length) (i32.mul (local.get $at) (global.get $glintEditEntry))))
+    (memory.copy (local.get $place) (local.get $source) (local.get $bytes))
+    (i32.const 1))
+
+  (func $glintEditRemove (param $span i32) (param $first i32) (param $count i32)
+    (local $place i32) (local $bytes i32)
+    (local.set $place (call $glintEditEntryAt (local.get $span) (local.get $first)))
+    (local.set $bytes (i32.mul (local.get $count) (global.get $glintEditEntry)))
+    (memory.copy (local.get $place) (i32.add (local.get $place) (local.get $bytes))
+      (i32.sub (i32.load offset=4 (local.get $span)) (i32.mul (i32.add (local.get $first) (local.get $count)) (global.get $glintEditEntry))))
+    (i32.store offset=4 (local.get $span) (i32.sub (i32.load offset=4 (local.get $span)) (local.get $bytes))))
+
+  ;; Checks that entries $first to $first + $count - 1 are in a timeline of
+  ;; $entries entries and that $count is above 0. Returns 1, or -1 with error
+  ;; 12 whose offset is $first and whose value is the entry count.
+  (func $glintEditCheckRange (param $session i32) (param $entries i32) (param $first i32) (param $count i32) (result i32)
+    (if (i32.or (i32.eqz (local.get $count))
+          (i64.gt_u (i64.add (i64.extend_i32_u (local.get $first)) (i64.extend_i32_u (local.get $count))) (i64.extend_i32_u (local.get $entries))))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (local.get $first) (local.get $entries)))))
+    (i32.const 1))
+
+  ;; Applies operation row $operation to the draft timeline. Returns 1, or -1.
+  (func $glintEditOperate (param $session i32) (param $operation i32) (result i32)
+    (local $draft i32) (local $entries i32) (local $kind i32) (local $first i32) (local $count i32) (local $target i32)
+    (local $moved i32) (local $entry i32) (local $factor f64) (local $duration f64)
+    (local.set $draft (call $glintEditSpan (local.get $session) (global.get $glintEditDraft)))
+    (local.set $entries (call $glintEditEntryCount (local.get $draft)))
+    (local.set $kind (i32.load (local.get $operation)))
+    (local.set $first (i32.load offset=4 (local.get $operation)))
+    (local.set $count (i32.load offset=8 (local.get $operation)))
+    (local.set $target (i32.load offset=12 (local.get $operation)))
+    (if (i32.eq (local.get $kind) (global.get $GLINT_EDIT_PASTE))
+      (then
+        (if (i32.gt_u (local.get $target) (local.get $entries))
+          (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (local.get $target) (local.get $entries)))))
+        (if (i32.eqz (call $glintEditInsert (local.get $draft) (local.get $target) (i32.load offset=24 (local.get $operation))
+            (i32.div_u (i32.load offset=28 (local.get $operation)) (global.get $glintEditEntry))))
+          (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+        (return (i32.const 1))))
+    (if (i32.eq (local.get $kind) (global.get $GLINT_EDIT_SPLIT))
+      (then
+        (if (i32.lt_s (call $glintEditCheckRange (local.get $session) (local.get $entries) (local.get $target) (i32.const 1)) (i32.const 0))
+          (then (return (i32.const -1))))
+        (local.set $entry (call $glintEditEntryAt (local.get $draft) (local.get $target)))
+        (i32.store offset=16 (local.get $entry) (i32.load offset=24 (local.get $operation)))
+        (i32.store offset=20 (local.get $entry) (i32.load offset=28 (local.get $operation)))
+        (return (i32.const 1))))
+    (if (i32.lt_s (call $glintEditCheckRange (local.get $session) (local.get $entries) (local.get $first) (local.get $count)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (i32.eq (local.get $kind) (global.get $GLINT_EDIT_DELETE))
+      (then
+        (call $glintEditRemove (local.get $draft) (local.get $first) (local.get $count))
+        (return (i32.const 1))))
+    (if (i32.eq (local.get $kind) (global.get $GLINT_EDIT_MOVE))
+      (then
+        ;; The target is an entry position of the timeline without the moved
+        ;; entries.
+        (if (i32.gt_u (local.get $target) (i32.sub (local.get $entries) (local.get $count)))
+          (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (local.get $target)
+            (i32.sub (local.get $entries) (local.get $count))))))
+        (local.set $moved (call $tryAllocate (i32.mul (local.get $count) (global.get $glintEditEntry))))
+        (if (i32.eqz (local.get $moved)) (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+        (memory.copy (local.get $moved) (call $glintEditEntryAt (local.get $draft) (local.get $first))
+          (i32.mul (local.get $count) (global.get $glintEditEntry)))
+        (call $glintEditRemove (local.get $draft) (local.get $first) (local.get $count))
+        (if (i32.eqz (call $glintEditInsert (local.get $draft) (local.get $target) (local.get $moved) (local.get $count)))
+          (then (call $free (local.get $moved)) (return (call $remoteRasterAllocationFailure (local.get $session)))))
+        (call $free (local.get $moved))
+        (return (i32.const 1))))
+    ;; Retime: each duration of the entries times the factor, a whole number
+    ;; of microseconds of at least 1.
+    (local.set $factor (f64.load offset=16 (local.get $operation)))
+    (if (i32.eqz (i32.and (f64.gt (local.get $factor) (f64.const 0)) (f64.lt (local.get $factor) (f64.const inf))))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_CLIP_TIME) (local.get $first)
+        (i32.trunc_sat_f64_u (f64.mul (local.get $factor) (f64.const 1000)))))))
+    (local.set $entry (call $glintEditEntryAt (local.get $draft) (local.get $first)))
+    (block $done (loop $each
+      (br_if $done (i32.eqz (local.get $count)))
+      (local.set $duration (f64.max (f64.const 1) (f64.nearest (f64.mul (f64.load offset=8 (local.get $entry)) (local.get $factor)))))
+      (f64.store offset=8 (local.get $entry) (local.get $duration))
+      (local.set $entry (i32.add (local.get $entry) (global.get $glintEditEntry)))
+      (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; Builds the draft timeline: the frames of slot 0, then each applied
+  ;; operation. Returns 1, or -1.
+  (func $glintEditDraftTimeline (param $session i32) (param $applied i32) (result i32)
+    (local $draft i32) (local $operation i32)
+    (local.set $draft (call $glintEditSpan (local.get $session) (global.get $glintEditDraft)))
+    (i32.store offset=4 (local.get $draft) (i32.const 0))
+    (if (i32.lt_s (call $glintEditSourceEntries (local.get $session) (local.get $draft) (i32.const 0) (i32.const 0)
+          (call $glintEditFrameCountOf (call $glintEditSlot (local.get $session) (i32.const 0))) (i32.const 1)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $operation) (local.get $applied)))
+      (if (i32.lt_s (call $glintEditOperate (local.get $session)
+            (i32.add (call $glintEditField (local.get $session) (global.get $glintEditOperations))
+              (i32.mul (local.get $operation) (global.get $glintEditOperationRow)))) (i32.const 0))
+        (then (return (i32.const -1))))
+      (local.set $operation (i32.add (local.get $operation) (i32.const 1)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; Builds the timeline of the applied operations, then operation row
+  ;; $operation when it is not 0, and writes the result. On success the
+  ;; draft becomes the timeline and the new clip the result. Returns 1, or -1
+  ;; with the session as it was.
+  (func $glintEditApply (param $session i32) (param $operation i32) (result i32)
+    (local $writer i32) (local $swap i32) (local $timeline i32) (local $draft i32) (local $index i32)
+    (if (i32.lt_s (call $glintEditDraftTimeline (local.get $session) (call $glintEditField (local.get $session) (global.get $glintEditApplied)))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (if (local.get $operation)
+      (then (if (i32.lt_s (call $glintEditOperate (local.get $session) (local.get $operation)) (i32.const 0)) (then (return (i32.const -1))))))
+    (local.set $writer (call $glintEditWrite (local.get $session)))
+    (if (i32.eqz (local.get $writer)) (then (return (i32.const -1))))
+    (if (call $glintEditField (local.get $session) (global.get $glintEditResult))
+      (then (call $remoteRasterClipDestroy (call $glintEditField (local.get $session) (global.get $glintEditResult)))))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditResult) (local.get $writer))
+    ;; The draft becomes the timeline: swap the two spans.
+    (local.set $timeline (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline)))
+    (local.set $draft (call $glintEditSpan (local.get $session) (global.get $glintEditDraft)))
+    (block $swapped (loop $each
+      (br_if $swapped (i32.ge_u (local.get $index) (i32.const 12)))
+      (local.set $swap (i32.load (i32.add (local.get $timeline) (local.get $index))))
+      (i32.store (i32.add (local.get $timeline) (local.get $index)) (i32.load (i32.add (local.get $draft) (local.get $index))))
+      (i32.store (i32.add (local.get $draft) (local.get $index)) (local.get $swap))
+      (local.set $index (i32.add (local.get $index) (i32.const 4)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; ---------------------------------------------------------------------
+  ;; Operations.
+
+  ;; Applies a new operation after the applied ones. On success the
+  ;; operations that undo removed leave, and the new one is the last applied
+  ;; operation. $bytes is the address of $length bytes that the operation
+  ;; copies and owns. Returns 1, or -1 with the session as it was.
+  (func $glintEditAdd (param $session i32) (param $kind i32) (param $first i32) (param $count i32) (param $target i32)
+    (param $factor f64) (param $bytes i32) (param $length i32) (result i32)
+    (local $applied i32) (local $row i32) (local $owned i32) (local $operation i32)
+    (if (i32.eqz (call $glintEditSlotCount (local.get $session)))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0) (i32.const 0)))))
+    (local.set $applied (call $glintEditField (local.get $session) (global.get $glintEditApplied)))
+    (if (local.get $length)
+      (then
+        (local.set $owned (call $tryAllocate (local.get $length)))
+        (if (i32.eqz (local.get $owned)) (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+        (memory.copy (local.get $owned) (local.get $bytes) (local.get $length))))
+    (local.set $operation (call $tryAllocate (global.get $glintEditOperationRow)))
+    (if (i32.eqz (local.get $operation))
+      (then (call $free (local.get $owned)) (return (call $remoteRasterAllocationFailure (local.get $session)))))
+    (i32.store (local.get $operation) (local.get $kind))
+    (i32.store offset=4 (local.get $operation) (local.get $first))
+    (i32.store offset=8 (local.get $operation) (local.get $count))
+    (i32.store offset=12 (local.get $operation) (local.get $target))
+    (f64.store offset=16 (local.get $operation) (local.get $factor))
+    (i32.store offset=24 (local.get $operation) (local.get $owned))
+    (i32.store offset=28 (local.get $operation) (local.get $length))
+    (if (i32.lt_s (call $glintEditApply (local.get $session) (local.get $operation)) (i32.const 0))
+      (then (call $free (local.get $owned)) (call $free (local.get $operation)) (return (i32.const -1))))
+    (call $glintEditDropOperations (local.get $session) (local.get $applied))
+    (local.set $row (call $remoteRasterAppend (call $glintEditSpan (local.get $session) (global.get $glintEditOperations))
+      (global.get $glintEditOperationRow)))
+    (if (i32.eqz (local.get $row)) (then (unreachable)))
+    (memory.copy (local.get $row) (local.get $operation) (global.get $glintEditOperationRow))
+    (call $free (local.get $operation))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditApplied) (i32.add (local.get $applied) (i32.const 1)))
+    (i32.const 1))
+
+  ;; Copies entries $first to $first + $count - 1 of the timeline to the
+  ;; clipboard, without the names of their segments. Returns 1, or -1.
+  (func $glintEditCopy (param $session i32) (param $first i32) (param $count i32) (result i32)
+    (local $timeline i32) (local $clipboard i32) (local $entry i32) (local $index i32)
+    (local.set $timeline (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline)))
+    (if (i32.lt_s (call $glintEditCheckRange (local.get $session) (call $glintEditEntryCount (local.get $timeline)) (local.get $first)
+          (local.get $count)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $clipboard (call $glintEditSpan (local.get $session) (global.get $glintEditClipboard)))
+    (i32.store offset=4 (local.get $clipboard) (i32.const 0))
+    (if (i32.eqz (call $remoteRasterPutBytes (local.get $clipboard) (call $glintEditEntryAt (local.get $timeline) (local.get $first))
+          (i32.mul (local.get $count) (global.get $glintEditEntry))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $index) (local.get $count)))
+      (i64.store offset=16 (call $glintEditEntryAt (local.get $clipboard) (local.get $index)) (i64.const 0))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; The timeline entries of the result: their count, and the presentation
+  ;; time, the slot and the source frame of entry $index.
+  (func (export "remote_raster_edit_frame_count") (param $session i32) (result i32)
+    (call $glintEditEntryCount (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline))))
+
+  (func (export "remote_raster_edit_frame_time") (param $session i32) (param $index i32) (result f64)
+    (local $timeline i32) (local $time f64) (local $entry i32)
+    (local.set $timeline (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline)))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $entry) (local.get $index)))
+      (local.set $time (f64.add (local.get $time) (f64.load offset=8 (call $glintEditEntryAt (local.get $timeline) (local.get $entry)))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 1)))
+      (br $each)))
+    (local.get $time))
+
+  (func (export "remote_raster_edit_frame_slot") (param $session i32) (param $index i32) (result i32)
+    (i32.load (call $glintEditEntryAt (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline)) (local.get $index))))
+
+  (func (export "remote_raster_edit_frame_source") (param $session i32) (param $index i32) (result i32)
+    (i32.load offset=4 (call $glintEditEntryAt (call $glintEditSpan (local.get $session) (global.get $glintEditTimeline)) (local.get $index))))
+
+  ;; Copy: entries $first to $first + $count - 1 of the timeline go to the
+  ;; clipboard. Returns 1, or -1 with error 12 for a range outside the
+  ;; timeline.
+  (func (export "remote_raster_edit_copy") (param $session i32) (param $first i32) (param $count i32) (result i32)
+    (call $glintEditCopy (local.get $session) (local.get $first) (local.get $count)))
+
+  ;; Copy from another clip: frames $first to $first + $count - 1 of slot
+  ;; $slot go to the clipboard.
+  (func (export "remote_raster_edit_copy_slot") (param $session i32) (param $slot i32) (param $first i32) (param $count i32) (result i32)
+    (local $clipboard i32)
+    (if (i32.ge_u (local.get $slot) (call $glintEditSlotCount (local.get $session)))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (local.get $slot)
+        (call $glintEditSlotCount (local.get $session))))))
+    (if (i32.lt_s (call $glintEditCheckRange (local.get $session)
+          (call $glintEditFrameCountOf (call $glintEditSlot (local.get $session) (local.get $slot))) (local.get $first) (local.get $count))
+          (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $clipboard (call $glintEditSpan (local.get $session) (global.get $glintEditClipboard)))
+    (i32.store offset=4 (local.get $clipboard) (i32.const 0))
+    (call $glintEditSourceEntries (local.get $session) (local.get $clipboard) (local.get $slot) (local.get $first) (local.get $count) (i32.const 0)))
+
+  ;; Cut: copy, then delete.
+  (func (export "remote_raster_edit_cut") (param $session i32) (param $first i32) (param $count i32) (result i32)
+    (if (i32.lt_s (call $glintEditCopy (local.get $session) (local.get $first) (local.get $count)) (i32.const 0)) (then (return (i32.const -1))))
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_DELETE) (local.get $first) (local.get $count) (i32.const 0)
+      (f64.const 1) (i32.const 0) (i32.const 0)))
+
+  (func (export "remote_raster_edit_delete") (param $session i32) (param $first i32) (param $count i32) (result i32)
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_DELETE) (local.get $first) (local.get $count) (i32.const 0)
+      (f64.const 1) (i32.const 0) (i32.const 0)))
+
+  ;; Paste: the clipboard's entries go in before entry $at ($at equal to the
+  ;; entry count appends them). Error 12 for an empty clipboard.
+  (func (export "remote_raster_edit_paste") (param $session i32) (param $at i32) (result i32)
+    (local $clipboard i32)
+    (local.set $clipboard (call $glintEditSpan (local.get $session) (global.get $glintEditClipboard)))
+    (if (i32.eqz (i32.load offset=4 (local.get $clipboard)))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STATE) (local.get $at) (i32.const 0)))))
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_PASTE) (i32.const 0) (i32.const 0) (local.get $at)
+      (f64.const 1) (i32.load (local.get $clipboard)) (i32.load offset=4 (local.get $clipboard))))
+
+  ;; Split: a segment of name $name ($length UTF-8 bytes) starts at entry
+  ;; $at. The name follows the rules of docs/clips.md, "Segments": the result
+  ;; of a name that breaks them fails with error 33.
+  (func (export "remote_raster_edit_split") (param $session i32) (param $at i32) (param $name i32) (param $length i32) (result i32)
+    (if (i32.eqz (local.get $length))
+      (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_CLIP_SEGMENT) (local.get $at) (i32.const 0)))))
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_SPLIT) (i32.const 0) (i32.const 0) (local.get $at)
+      (f64.const 1) (local.get $name) (local.get $length)))
+
+  ;; Move: entries $first to $first + $count - 1 go to entry position $to of
+  ;; the timeline without them.
+  (func (export "remote_raster_edit_move") (param $session i32) (param $first i32) (param $count i32) (param $to i32) (result i32)
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_MOVE) (local.get $first) (local.get $count) (local.get $to)
+      (f64.const 1) (i32.const 0) (i32.const 0)))
+
+  ;; Retime: the duration of each of entries $first to $first + $count - 1
+  ;; times $factor, a whole number of microseconds of at least 1. A factor
+  ;; that is not finite and above 0 is error 27.
+  (func (export "remote_raster_edit_retime") (param $session i32) (param $first i32) (param $count i32) (param $factor f64) (result i32)
+    (call $glintEditAdd (local.get $session) (global.get $GLINT_EDIT_RETIME) (local.get $first) (local.get $count) (i32.const 0)
+      (local.get $factor) (i32.const 0) (i32.const 0)))
+
+  ;; Undo removes the last applied operation; redo applies the next one
+  ;; again. Each returns 1, or 0 when no operation is there.
+  (func (export "remote_raster_edit_undo") (param $session i32) (result i32)
+    (local $applied i32)
+    (local.set $applied (call $glintEditField (local.get $session) (global.get $glintEditApplied)))
+    (if (i32.eqz (local.get $applied)) (then (return (i32.const 0))))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditApplied) (i32.sub (local.get $applied) (i32.const 1)))
+    (if (i32.lt_s (call $glintEditApply (local.get $session) (i32.const 0)) (i32.const 0))
+      (then
+        (call $glintEditSetField (local.get $session) (global.get $glintEditApplied) (local.get $applied))
+        (return (i32.const -1))))
+    (i32.const 1))
+
+  (func (export "remote_raster_edit_redo") (param $session i32) (result i32)
+    (local $applied i32)
+    (local.set $applied (call $glintEditField (local.get $session) (global.get $glintEditApplied)))
+    (if (i32.ge_u (i32.mul (local.get $applied) (global.get $glintEditOperationRow))
+          (i32.load offset=4 (call $glintEditSpan (local.get $session) (global.get $glintEditOperations))))
+      (then (return (i32.const 0))))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditApplied) (i32.add (local.get $applied) (i32.const 1)))
+    (if (i32.lt_s (call $glintEditApply (local.get $session) (i32.const 0)) (i32.const 0))
+      (then
+        (call $glintEditSetField (local.get $session) (global.get $glintEditApplied) (local.get $applied))
+        (return (i32.const -1))))
+    (i32.const 1))
+
+  ;; The counts of the operations that undo and redo can take.
+  (func (export "remote_raster_edit_undo_count") (param $session i32) (result i32)
+    (call $glintEditField (local.get $session) (global.get $glintEditApplied)))
+
+  (func (export "remote_raster_edit_redo_count") (param $session i32) (result i32)
+    (i32.sub (i32.div_u (i32.load offset=4 (call $glintEditSpan (local.get $session) (global.get $glintEditOperations)))
+      (global.get $glintEditOperationRow)) (call $glintEditField (local.get $session) (global.get $glintEditApplied))))
+
+  ;; The bytes of the result: a clip that the reader opens.
+  (func (export "remote_raster_edit_bytes_pointer") (param $session i32) (result i32)
+    (call $remoteRasterClipBase (call $glintEditField (local.get $session) (global.get $glintEditResult))))
+
+  (func (export "remote_raster_edit_bytes_length") (param $session i32) (result i32)
+    (call $remoteRasterClipLength (call $glintEditField (local.get $session) (global.get $glintEditResult))))
+
+  ;; ---------------------------------------------------------------------
+  ;; The streams of a frame.
+
+  ;; Clears the six stream spans at $streams.
+  (func $glintEditClearStreams (param $streams i32)
+    (local $stream i32)
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $stream) (i32.const 6)))
+      (i32.store offset=4 (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12))) (i32.const 0))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $each))))
+
+  ;; Swaps the stream spans of the session's two stream sets.
+  (func $glintEditSwapStreams (param $session i32)
+    (local $index i32) (local $left i32) (local $right i32) (local $value i32)
+    (local.set $left (call $glintEditSpan (local.get $session) (global.get $glintEditStreams)))
+    (local.set $right (call $glintEditSpan (local.get $session) (global.get $glintEditBaseStreams)))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $index) (i32.const 72)))
+      (local.set $value (i32.load (i32.add (local.get $left) (local.get $index))))
+      (i32.store (i32.add (local.get $left) (local.get $index)) (i32.load (i32.add (local.get $right) (local.get $index))))
+      (i32.store (i32.add (local.get $right) (local.get $index)) (local.get $value))
+      (local.set $index (i32.add (local.get $index) (i32.const 4)))
+      (br $each))))
+
+  ;; The session's streams become the six streams of frame $frame of slot row
+  ;; $row: the streams of the keyframe point before it, then the operations
+  ;; of each Delta up to it. $offset is the clip offset of the frame record
+  ;; in errors. Returns 1, or -1 with error 3, 4, 5 or 6.
+  (func $glintEditFrameStreams (param $session i32) (param $row i32) (param $frame i32) (result i32)
+    (local $start i32) (local $current i32) (local $message i32) (local $read i64) (local $at i32) (local $end i32)
+    (local $streams i32) (local $base i32) (local $stream i32) (local $length i32) (local $operation i32) (local $source i32)
+    (local $previous i32) (local $span i32) (local $offset i32)
+    (local.set $start (local.get $frame))
+    (block $found (loop $back
+      (br_if $found (i32.eq (i32.load offset=16 (call $glintEditFrame (local.get $row) (local.get $start)))
+        (global.get $REMOTE_RASTER_KIND_KEYFRAME)))
+      (local.set $start (i32.sub (local.get $start) (i32.const 1)))
+      (br $back)))
+    (local.set $streams (call $glintEditSpan (local.get $session) (global.get $glintEditStreams)))
+    (local.set $base (call $glintEditSpan (local.get $session) (global.get $glintEditBaseStreams)))
+    (local.set $current (local.get $start))
+    (block $done (loop $frames
+      (br_if $done (i32.gt_u (local.get $current) (local.get $frame)))
+      (local.set $offset (i32.load (call $glintEditFrame (local.get $row) (local.get $current))))
+      (local.set $message (call $glintEditFrameMessage (local.get $row) (local.get $offset)))
+      (local.set $read (call $remoteRasterReadVarint (local.get $session) (i32.add (local.get $message) (i32.const 1))
+        (i32.add (local.get $message) (i32.const 6))))
+      (local.set $at (i32.add (i32.add (local.get $message) (i32.const 1)) (i32.wrap_i64 (local.get $read))))
+      (local.set $end (i32.add (local.get $at) (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32)))))
+      (call $glintEditSwapStreams (local.get $session))
+      (call $glintEditClearStreams (local.get $streams))
+      (if (i32.eq (local.get $current) (local.get $start))
+        (then
+          ;; A Keyframe: the sequence, the command revision and the resource
+          ;; count, then each stream's length and bytes.
+          (local.set $at (i32.add (local.get $at) (i32.const 12)))
+          (local.set $stream (i32.const 0))
+          (block $read (loop $each
+            (br_if $read (i32.ge_u (local.get $stream) (i32.const 6)))
+            (local.set $read (call $remoteRasterReadVarint (local.get $session) (local.get $at) (local.get $end)))
+            (if (i64.lt_s (local.get $read) (i64.const 0)) (then (return (i32.const -1))))
+            (local.set $at (i32.add (local.get $at) (i32.wrap_i64 (local.get $read))))
+            (local.set $length (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+            (if (i32.gt_u (local.get $length) (i32.sub (local.get $end) (local.get $at)))
+              (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY) (local.get $offset)
+                (local.get $length)))))
+            (if (i32.eqz (call $remoteRasterPutBytes (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12)))
+                  (local.get $at) (local.get $length)))
+              (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+            (local.set $at (i32.add (local.get $at) (local.get $length)))
+            (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+            (br $each))))
+        (else
+          ;; A Delta: the sequence, the base, the command revision and the
+          ;; resource count, then the operations.
+          (local.set $at (i32.add (local.get $at) (i32.const 16)))
+          (local.set $previous (i32.const 0))
+          (block $ended (loop $operations
+            (if (i32.ge_u (local.get $at) (local.get $end))
+              (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY) (local.get $offset)
+                (i32.const 0)))))
+            (local.set $operation (i32.load8_u (local.get $at)))
+            (local.set $at (i32.add (local.get $at) (i32.const 1)))
+            (br_if $ended (i32.eq (local.get $operation) (global.get $REMOTE_RASTER_OPERATION_END)))
+            (if (i32.or (i32.gt_u (local.get $operation) (i32.const 13))
+                  (i32.and (i32.gt_u (local.get $operation) (i32.const 5)) (i32.lt_u (local.get $operation) (i32.const 8))))
+              (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_OPERATION) (local.get $offset)
+                (local.get $operation)))))
+            (local.set $stream (select (i32.sub (local.get $operation) (i32.const 8)) (local.get $operation)
+              (i32.ge_u (local.get $operation) (i32.const 8))))
+            (if (i32.lt_u (local.get $stream) (local.get $previous))
+              (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_STREAM_ORDER) (local.get $offset)
+                (local.get $stream)))))
+            (local.set $previous (local.get $stream))
+            (local.set $span (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12))))
+            (if (i32.lt_u (local.get $operation) (i32.const 8))
+              (then
+                ;; COPY: a source offset and a length in the base stream.
+                (local.set $read (call $remoteRasterReadVarint (local.get $session) (local.get $at) (local.get $end)))
+                (if (i64.lt_s (local.get $read) (i64.const 0)) (then (return (i32.const -1))))
+                (local.set $at (i32.add (local.get $at) (i32.wrap_i64 (local.get $read))))
+                (local.set $source (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+                (local.set $read (call $remoteRasterReadVarint (local.get $session) (local.get $at) (local.get $end)))
+                (if (i64.lt_s (local.get $read) (i64.const 0)) (then (return (i32.const -1))))
+                (local.set $at (i32.add (local.get $at) (i32.wrap_i64 (local.get $read))))
+                (local.set $length (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+                (if (i64.gt_u (i64.add (i64.extend_i32_u (local.get $source)) (i64.extend_i32_u (local.get $length)))
+                      (i64.extend_i32_u (i32.load offset=4 (i32.add (local.get $base) (i32.mul (local.get $stream) (i32.const 12))))))
+                  (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_COPY_RANGE) (local.get $offset)
+                    (i32.add (local.get $source) (local.get $length))))))
+                (if (i32.eqz (call $remoteRasterPutBytes (local.get $span)
+                      (i32.add (i32.load (i32.add (local.get $base) (i32.mul (local.get $stream) (i32.const 12)))) (local.get $source))
+                      (local.get $length)))
+                  (then (return (call $remoteRasterAllocationFailure (local.get $session))))))
+              (else
+                ;; INSERT: a length and its bytes.
+                (local.set $read (call $remoteRasterReadVarint (local.get $session) (local.get $at) (local.get $end)))
+                (if (i64.lt_s (local.get $read) (i64.const 0)) (then (return (i32.const -1))))
+                (local.set $at (i32.add (local.get $at) (i32.wrap_i64 (local.get $read))))
+                (local.set $length (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+                (if (i32.gt_u (local.get $length) (i32.sub (local.get $end) (local.get $at)))
+                  (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY) (local.get $offset)
+                    (local.get $length)))))
+                (if (i32.eqz (call $remoteRasterPutBytes (local.get $span) (local.get $at) (local.get $length)))
+                  (then (return (call $remoteRasterAllocationFailure (local.get $session)))))
+                (local.set $at (i32.add (local.get $at) (local.get $length)))))
+            (br $operations)))))
+      (local.set $current (i32.add (local.get $current) (i32.const 1)))
+      (br $frames)))
+    (i32.const 1))
+
+  ;; ---------------------------------------------------------------------
+  ;; The writer.
+
+  ;; Appends to the writer a record of $kind with the $length bytes at
+  ;; $source. Returns the address of its body, or 0.
+  (func $glintEditRecord (param $session i32) (param $kind i32) (param $source i32) (param $length i32) (result i32)
+    (local $writer i32) (local $at i32)
+    (local.set $writer (call $glintEditField (local.get $session) (global.get $glintEditWriter)))
+    (local.set $at (call $remoteRasterClipAppendRecord (local.get $writer) (local.get $kind) (i32.const 0) (local.get $source) (local.get $length)))
+    (if (i32.eqz (local.get $at)) (then (drop (call $glintEditClipFailed (local.get $session) (local.get $writer)))))
+    (local.get $at))
+
+  ;; Writes the resource message at $message as a Resource record. The first
+  ;; Configuration gives the header its viewport. Returns 1, or -1.
+  (func $glintEditWriteResource (param $session i32) (param $message i32) (result i32)
+    (local $writer i32)
+    (local.set $writer (call $glintEditField (local.get $session) (global.get $glintEditWriter)))
+    (if (i32.and (i32.eq (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_CONFIGURATION))
+          (i32.eqz (call $glintEditField (local.get $session) (global.get $glintEditConfigured))))
+      (then
+        (call $remoteRasterClipViewport (local.get $writer) (call $remoteRasterClipMessageBody (local.get $message)))
+        (call $glintEditSetField (local.get $session) (global.get $glintEditConfigured) (i32.const 1))))
+    (if (i32.eqz (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_RESOURCE) (local.get $message)
+          (call $glintEditMessageLength (local.get $message))))
+      (then (return (i32.const -1))))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditResourceCount)
+      (i32.add (call $glintEditField (local.get $session) (global.get $glintEditResourceCount)) (i32.const 1)))
+    (i32.const 1))
+
+  ;; The key-table value of Resource record $number of slot $slot.
+  (func $glintEditHolder (param $slot i32) (param $number i32) (result i32)
+    (i32.or (i32.shl (local.get $slot) (i32.const 24)) (i32.add (local.get $number) (i32.const 1))))
+
+  ;; Writes the numbered resources of slot $slot before its Resource record
+  ;; $limit that the result does not hold: each must be the next numbered
+  ;; resource of the result, or equal to the numbered resource of the result
+  ;; at its place. Returns 1, or -1 with error 38.
+  (func $glintEditNumberedResources (param $session i32) (param $slot i32) (param $limit i32) (result i32)
+    (local $row i32) (local $number i32) (local $message i32) (local $place i32) (local $numbered i32)
+    (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+    (local.set $numbered (call $glintEditSpan (local.get $session) (global.get $glintEditNumbered)))
+    (local.set $number (i32.load offset=16 (local.get $row)))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $number) (local.get $limit)))
+      (local.set $message (call $glintEditResourceMessage (local.get $row) (local.get $number)))
+      (if (i32.lt_s (call $remoteRasterClipResourceKey (local.get $message)) (i32.const 0))
+        (then
+          (local.set $place (i32.load offset=20 (local.get $row)))
+          (if (i32.lt_u (local.get $place) (i32.shr_u (i32.load offset=4 (local.get $numbered)) (i32.const 2)))
+            (then
+              (if (i32.eqz (call $glintEditSameMessage (local.get $message)
+                    (i32.load (i32.add (i32.load (local.get $numbered)) (i32.shl (local.get $place) (i32.const 2))))))
+                (then (return (call $remoteRasterFail (local.get $session) (global.get $REMOTE_RASTER_ERROR_EDIT_RESOURCES)
+                  (i32.sub (call $remoteRasterClipMessageBody (local.get $message)) (call $glintEditBase (local.get $row)))
+                  (local.get $place))))))
+            (else
+              (if (i32.lt_s (call $glintEditWriteResource (local.get $session) (local.get $message)) (i32.const 0)) (then (return (i32.const -1))))
+              (if (i32.eqz (call $remoteRasterPutU32 (local.get $numbered) (local.get $message)))
+                (then (return (call $remoteRasterAllocationFailure (local.get $session)))))))
+          (i32.store offset=20 (local.get $row) (i32.add (local.get $place) (i32.const 1)))))
+      (local.set $number (i32.add (local.get $number) (i32.const 1)))
+      (i32.store offset=16 (local.get $row) (local.get $number))
+      (br $each)))
+    (i32.const 1))
+
+  ;; Writes resource record $number of slot $slot when the result's key of
+  ;; its resource does not hold it, and records it. Returns 1 when written,
+  ;; 0 when the result holds it, or -1.
+  (func $glintEditReplaceableResource (param $session i32) (param $slot i32) (param $number i32) (param $key i32) (result i32)
+    (local $row i32) (local $message i32) (local $at i32)
+    (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+    (local.set $message (call $glintEditResourceMessage (local.get $row) (local.get $number)))
+    (local.set $at (i32.add (call $glintEditField (local.get $session) (global.get $glintEditKeys)) (i32.shl (local.get $key) (i32.const 2))))
+    (if (i32.eq (i32.load (local.get $at)) (call $glintEditHolder (local.get $slot) (local.get $number))) (then (return (i32.const 0))))
+    (if (i32.lt_s (call $glintEditWriteResource (local.get $session) (local.get $message)) (i32.const 0)) (then (return (i32.const -1))))
+    (i32.store (local.get $at)
+      (select (i32.const 0) (call $glintEditHolder (local.get $slot) (local.get $number))
+        (i32.eq (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE))))
+    (i32.const 1))
+
+  ;; Writes the resources that the frame row $frame of slot $slot reads and
+  ;; that the result does not hold: the numbered resources before it, and
+  ;; for each key the Resource record that holds it in the source clip at
+  ;; that frame. Returns 1 when a Configuration was written, 0 when none
+  ;; was, or -1.
+  (func $glintEditDefineAt (param $session i32) (param $slot i32) (param $frame i32) (result i32)
+    (local $row i32) (local $before i32) (local $number i32) (local $message i32) (local $key i32) (local $keys i32) (local $at i32)
+    (local $written i32) (local $configuration i32) (local $holder i32)
+    (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+    (local.set $before (i32.load offset=4 (local.get $frame)))
+    (if (i32.lt_s (call $glintEditNumberedResources (local.get $session) (local.get $slot) (local.get $before)) (i32.const 0))
+      (then (return (i32.const -1))))
+    ;; The holder of each key in the source clip at the frame.
+    (local.set $keys (call $glintEditField (local.get $session) (global.get $glintEditSourceKeys)))
+    (memory.fill (local.get $keys) (i32.const 0) (i32.shl (call $remoteRasterClipKeyCount) (i32.const 2)))
+    (block $held (loop $each
+      (br_if $held (i32.ge_u (local.get $number) (local.get $before)))
+      (local.set $message (call $glintEditResourceMessage (local.get $row) (local.get $number)))
+      (local.set $key (call $remoteRasterClipResourceKey (local.get $message)))
+      (if (i32.ge_s (local.get $key) (i32.const 0))
+        (then (i32.store (i32.add (local.get $keys) (i32.shl (local.get $key) (i32.const 2)))
+          (select (i32.const 0) (call $glintEditHolder (local.get $slot) (local.get $number))
+            (i32.eq (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE))))))
+      (local.set $number (i32.add (local.get $number) (i32.const 1)))
+      (br $each)))
+    ;; In source order, each holder that the result does not hold.
+    (local.set $number (i32.const 0))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $number) (local.get $before)))
+      (local.set $message (call $glintEditResourceMessage (local.get $row) (local.get $number)))
+      (local.set $key (call $remoteRasterClipResourceKey (local.get $message)))
+      (local.set $holder (call $glintEditHolder (local.get $slot) (local.get $number)))
+      (if (i32.ge_s (local.get $key) (i32.const 0))
+        (then (if (i32.eq (i32.load (i32.add (local.get $keys) (i32.shl (local.get $key) (i32.const 2)))) (local.get $holder))
+          (then
+            (local.set $written (call $glintEditReplaceableResource (local.get $session) (local.get $slot) (local.get $number) (local.get $key)))
+            (if (i32.lt_s (local.get $written) (i32.const 0)) (then (return (i32.const -1))))
+            (if (i32.and (local.get $written) (i32.eqz (local.get $key))) (then (local.set $configuration (i32.const 1))))))))
+      (local.set $number (i32.add (local.get $number) (i32.const 1)))
+      (br $each)))
+    (local.get $configuration))
+
+  ;; Writes the Resource records of slot $slot from the frame before frame
+  ;; row $frame to it, as the source clip wrote them. Returns 1, or -1.
+  (func $glintEditDefineBetween (param $session i32) (param $slot i32) (param $previous i32) (param $frame i32) (result i32)
+    (local $row i32) (local $number i32) (local $message i32) (local $key i32) (local $at i32)
+    (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+    (local.set $number (i32.load offset=4 (local.get $previous)))
+    (block $done (loop $each
+      (br_if $done (i32.ge_u (local.get $number) (i32.load offset=4 (local.get $frame))))
+      (local.set $message (call $glintEditResourceMessage (local.get $row) (local.get $number)))
+      (local.set $key (call $remoteRasterClipResourceKey (local.get $message)))
+      (if (i32.lt_s (local.get $key) (i32.const 0))
+        (then (if (i32.lt_s (call $glintEditNumberedResources (local.get $session) (local.get $slot) (i32.add (local.get $number) (i32.const 1)))
+            (i32.const 0))
+          (then (return (i32.const -1)))))
+        (else
+          (if (i32.lt_s (call $glintEditWriteResource (local.get $session) (local.get $message)) (i32.const 0)) (then (return (i32.const -1))))
+          (local.set $at (i32.add (call $glintEditField (local.get $session) (global.get $glintEditKeys)) (i32.shl (local.get $key) (i32.const 2))))
+          (i32.store (local.get $at)
+            (select (i32.const 0) (call $glintEditHolder (local.get $slot) (local.get $number))
+              (i32.eq (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE))))))
+      (local.set $number (i32.add (local.get $number) (i32.const 1)))
+      (br $each)))
+    (i32.const 1))
+
+  ;; The Hotspots record of slot row $row at clip offset $offset, or an
+  ;; empty one for offset 0 (no hotspots). Returns 1, or -1.
+  (func $glintEditWriteHotspots (param $session i32) (param $row i32) (param $offset i32) (result i32)
+    (local $base i32) (local $read i64) (local $empty i32)
+    (if (i32.eqz (local.get $offset))
+      (then
+        ;; A Hotspots body with a count of 0: 4 zero bytes, at a scratch
+        ;; address in the message span.
+        (local.set $empty (call $glintEditMessageSpace (local.get $session) (i32.const 4)))
+        (if (i32.eqz (local.get $empty)) (then (return (i32.const -1))))
+        (i32.store (local.get $empty) (i32.const 0))
+        (return (select (i32.const 1) (i32.const -1)
+          (i32.ne (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_HOTSPOTS) (local.get $empty) (i32.const 4))
+            (i32.const 0))))))
+    (local.set $base (call $glintEditBase (local.get $row)))
+    (local.set $read (call $remoteRasterReadVarint (local.get $session) (i32.add (i32.add (local.get $base) (local.get $offset)) (i32.const 1))
+      (i32.add (i32.add (local.get $base) (local.get $offset)) (i32.const 6))))
+    (select (i32.const 1) (i32.const -1)
+      (i32.ne (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_HOTSPOTS)
+        (i32.add (i32.add (i32.add (local.get $base) (local.get $offset)) (i32.const 1)) (i32.wrap_i64 (local.get $read)))
+        (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
+        (i32.const 0))))
+
+  ;; $length bytes of the session's message span, cleared of earlier bytes.
+  ;; Returns their address, or 0 with error 9.
+  (func $glintEditMessageSpace (param $session i32) (param $length i32) (result i32)
+    (local $span i32) (local $at i32)
+    (local.set $span (call $glintEditSpan (local.get $session) (global.get $glintEditMessage)))
+    (i32.store offset=4 (local.get $span) (i32.const 0))
+    (local.set $at (call $remoteRasterAppend (local.get $span) (local.get $length)))
+    (if (i32.eqz (local.get $at)) (then (drop (call $remoteRasterAllocationFailure (local.get $session)))))
+    (local.get $at))
+
+  ;; Writes the Frame record of entry $index at presentation time $time:
+  ;; the frame's message with the header of its place in the result, or a
+  ;; Keyframe of its streams when $keyframe is 1 or the source frame is not
+  ;; a Delta. Returns 1, or -1.
+  (func $glintEditWriteFrame (param $session i32) (param $row i32) (param $frameNumber i32) (param $index i32) (param $time f64)
+    (param $keyframe i32) (result i32)
+    (local $frame i32) (local $message i32) (local $length i32) (local $copy i32) (local $body i32) (local $streams i32)
+    (local $stream i32) (local $payload i32) (local $at i32) (local $span i32) (local $record i32) (local $sequence i32)
+    (local.set $frame (call $glintEditFrame (local.get $row) (local.get $frameNumber)))
+    (local.set $sequence (i32.add (local.get $index) (i32.const 1)))
+    (local.set $message (call $glintEditFrameMessage (local.get $row) (i32.load (local.get $frame))))
+    (if (i32.and (i32.eqz (local.get $keyframe))
+          (i32.eq (i32.load8_u (local.get $message)) (global.get $REMOTE_RASTER_KIND_DELTA)))
+      (then
+        (local.set $length (call $glintEditMessageLength (local.get $message)))
+        (local.set $copy (call $glintEditMessageSpace (local.get $session) (i32.add (local.get $length) (i32.const 8))))
+        (if (i32.eqz (local.get $copy)) (then (return (i32.const -1))))
+        (i64.store align=1 (local.get $copy) (i64.trunc_f64_u (local.get $time)))
+        (memory.copy (i32.add (local.get $copy) (i32.const 8)) (local.get $message) (local.get $length))
+        (local.set $body (call $remoteRasterClipMessageBody (i32.add (local.get $copy) (i32.const 8))))
+        (i32.store align=1 (local.get $body) (local.get $sequence))
+        (i32.store offset=4 align=1 (local.get $body) (local.get $index))
+        (i32.store offset=8 align=1 (local.get $body) (local.get $sequence))
+        (i32.store offset=12 align=1 (local.get $body) (call $glintEditField (local.get $session) (global.get $glintEditResourceCount)))
+        (return (select (i32.const 1) (i32.const -1)
+          (i32.ne (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_FRAME) (local.get $copy)
+            (i32.add (local.get $length) (i32.const 8))) (i32.const 0))))))
+    ;; A Keyframe of the frame's streams.
+    (if (i32.lt_s (call $glintEditFrameStreams (local.get $session) (local.get $row) (local.get $frameNumber)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (local.set $streams (call $glintEditSpan (local.get $session) (global.get $glintEditStreams)))
+    (local.set $payload (i32.const 12))
+    (block $sized (loop $each
+      (br_if $sized (i32.ge_u (local.get $stream) (i32.const 6)))
+      (local.set $length (i32.load offset=4 (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12)))))
+      (local.set $payload (i32.add (local.get $payload) (i32.add (call $remoteRasterVarintLength (local.get $length)) (local.get $length))))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $each)))
+    (local.set $length (i32.add (i32.add (i32.const 1) (call $remoteRasterVarintLength (local.get $payload))) (local.get $payload)))
+    (local.set $copy (call $glintEditMessageSpace (local.get $session) (i32.add (local.get $length) (i32.const 8))))
+    (if (i32.eqz (local.get $copy)) (then (return (i32.const -1))))
+    (i64.store align=1 (local.get $copy) (i64.trunc_f64_u (local.get $time)))
+    (i32.store8 offset=8 (local.get $copy) (global.get $REMOTE_RASTER_KIND_KEYFRAME))
+    (local.set $at (call $remoteRasterVarintWrite (i32.add (local.get $copy) (i32.const 9)) (local.get $payload)))
+    (i32.store align=1 (local.get $at) (local.get $sequence))
+    (i32.store offset=4 align=1 (local.get $at) (local.get $sequence))
+    (i32.store offset=8 align=1 (local.get $at) (call $glintEditField (local.get $session) (global.get $glintEditResourceCount)))
+    (local.set $at (i32.add (local.get $at) (i32.const 12)))
+    (local.set $stream (i32.const 0))
+    (block $written (loop $each
+      (br_if $written (i32.ge_u (local.get $stream) (i32.const 6)))
+      (local.set $span (i32.add (local.get $streams) (i32.mul (local.get $stream) (i32.const 12))))
+      (local.set $at (call $remoteRasterVarintWrite (local.get $at) (i32.load offset=4 (local.get $span))))
+      (memory.copy (local.get $at) (i32.load (local.get $span)) (i32.load offset=4 (local.get $span)))
+      (local.set $at (i32.add (local.get $at) (i32.load offset=4 (local.get $span))))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $each)))
+    (select (i32.const 1) (i32.const -1)
+      (i32.ne (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_FRAME) (local.get $copy)
+        (i32.add (local.get $length) (i32.const 8))) (i32.const 0))))
+
+  ;; Writes the clip of the draft timeline and opens it. Returns the clip
+  ;; state, a reader of the clip, or 0 with the error in the session.
+  (func $glintEditWrite (param $session i32) (result i32)
+    (local $writer i32) (local $draft i32) (local $entries i32) (local $index i32) (local $entry i32) (local $slot i32)
+    (local $frameNumber i32) (local $row i32) (local $frame i32) (local $continues i32) (local $previousSlot i32)
+    (local $previousFrame i32) (local $time f64) (local $named i32) (local $configured i32) (local $hotspots i32) (local $listed i32)
+    (local $offset i32) (local $header i32) (local $result i32)
+    (local.set $writer (call $remoteRasterClipWriterCreate))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditWriter) (local.get $writer))
+    (i32.store8 (i32.add (call $remoteRasterClipBase (local.get $writer)) (global.get $remoteRasterClipHeaderCodec))
+      (global.get $REMOTE_RASTER_CODEC_NONE))
+    ;; The writer state of each slot and of the result.
+    (block $reset (loop $each
+      (br_if $reset (i32.ge_u (local.get $slot) (call $glintEditSlotCount (local.get $session))))
+      (i64.store offset=16 (call $glintEditSlot (local.get $session) (local.get $slot)) (i64.const 0))
+      (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
+      (br $each)))
+    (memory.fill (call $glintEditField (local.get $session) (global.get $glintEditKeys)) (i32.const 0)
+      (i32.shl (call $remoteRasterClipKeyCount) (i32.const 2)))
+    (i32.store offset=4 (call $glintEditSpan (local.get $session) (global.get $glintEditNumbered)) (i32.const 0))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditResourceCount) (i32.const 0))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditConfigured) (i32.const 0))
+    ;; The Hotspots record whose hotspots the result lists: the slot (bits
+    ;; 24 to 31) and the clip offset + 1; 0 for none.
+    (local.set $hotspots (i32.const 0))
+    (local.set $draft (call $glintEditSpan (local.get $session) (global.get $glintEditDraft)))
+    (local.set $entries (call $glintEditEntryCount (local.get $draft)))
+    (block $written (loop $each
+      (br_if $written (i32.ge_u (local.get $index) (local.get $entries)))
+      (local.set $entry (call $glintEditEntryAt (local.get $draft) (local.get $index)))
+      (local.set $slot (i32.load (local.get $entry)))
+      (local.set $frameNumber (i32.load offset=4 (local.get $entry)))
+      (local.set $row (call $glintEditSlot (local.get $session) (local.get $slot)))
+      (local.set $frame (call $glintEditFrame (local.get $row) (local.get $frameNumber)))
+      (local.set $named (i32.ne (i32.load offset=20 (local.get $entry)) (i32.const 0)))
+      ;; The frame continues the result as it continues its source clip.
+      (local.set $continues (i32.and (i32.and (i32.ne (local.get $index) (i32.const 0)) (i32.eqz (local.get $named)))
+        (i32.and (i32.eq (local.get $slot) (local.get $previousSlot))
+          (i32.eq (local.get $frameNumber) (i32.add (local.get $previousFrame) (i32.const 1))))))
+      ;; The Segment record.
+      (if (local.get $named)
+        (then (if (i32.eqz (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_SEGMENT)
+              (i32.load offset=16 (local.get $entry)) (i32.load offset=20 (local.get $entry))))
+          (then (return (call $glintEditWriteFailed (local.get $session)))))))
+      ;; The Hotspots record: the source's record of the frame, or the one
+      ;; that lists the frame's hotspots when they differ from the result's.
+      (local.set $offset (select (i32.load offset=24 (local.get $frame)) (i32.load offset=28 (local.get $frame)) (local.get $continues)))
+      (local.set $listed (select (i32.or (i32.shl (local.get $slot) (i32.const 24)) (i32.add (local.get $offset) (i32.const 1))) (i32.const 0)
+        (local.get $offset)))
+      (if (i32.or (i32.and (local.get $continues) (i32.ne (local.get $offset) (i32.const 0)))
+            (i32.and (i32.eqz (local.get $continues)) (i32.ne (local.get $listed) (local.get $hotspots))))
+        (then
+          (if (i32.lt_s (call $glintEditWriteHotspots (local.get $session) (local.get $row) (local.get $offset)) (i32.const 0))
+            (then (return (call $glintEditWriteFailed (local.get $session)))))
+          (local.set $hotspots (local.get $listed))))
+      ;; The Resource records.
+      (if (local.get $continues)
+        (then
+          (if (i32.lt_s (call $glintEditDefineBetween (local.get $session) (local.get $slot)
+                (call $glintEditFrame (local.get $row) (local.get $previousFrame)) (local.get $frame)) (i32.const 0))
+            (then (return (call $glintEditWriteFailed (local.get $session))))))
+        (else
+          (if (i32.lt_s (call $glintEditDefineAt (local.get $session) (local.get $slot) (local.get $frame)) (i32.const 0))
+            (then (return (call $glintEditWriteFailed (local.get $session)))))))
+      (if (i32.lt_s (call $glintEditWriteFrame (local.get $session) (local.get $row) (local.get $frameNumber) (local.get $index) (local.get $time)
+            (i32.eqz (local.get $continues))) (i32.const 0))
+        (then (return (call $glintEditWriteFailed (local.get $session)))))
+      (local.set $time (f64.add (local.get $time) (f64.load offset=8 (local.get $entry))))
+      (local.set $previousSlot (local.get $slot))
+      (local.set $previousFrame (local.get $frameNumber))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $each)))
+    ;; The Index: the reader finds the points, the lists, the segments and
+    ;; the Hotspots records of the records, and the writer writes them.
+    (if (i32.lt_s (call $remoteRasterClipOpen (local.get $writer)) (i32.const 0))
+      (then (drop (call $glintEditClipFailed (local.get $session) (local.get $writer))) (return (call $glintEditWriteFailed (local.get $session)))))
+    (local.set $offset (call $remoteRasterClipLength (local.get $writer)))
+    (if (i32.lt_s (call $remoteRasterClipIndexBody (local.get $writer)) (i32.const 0))
+      (then (drop (call $glintEditClipFailed (local.get $session) (local.get $writer))) (return (call $glintEditWriteFailed (local.get $session)))))
+    (if (i32.eqz (call $glintEditRecord (local.get $session) (global.get $REMOTE_RASTER_CLIP_RECORD_INDEX)
+          (i32.load (call $remoteRasterClipSpan (local.get $writer) (global.get $remoteRasterClipOutput)))
+          (i32.load offset=4 (call $remoteRasterClipSpan (local.get $writer) (global.get $remoteRasterClipOutput)))))
+      (then (return (call $glintEditWriteFailed (local.get $session)))))
+    (local.set $header (call $remoteRasterClipBase (local.get $writer)))
+    (i64.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderIndex)) (i64.extend_i32_u (local.get $offset)))
+    ;; The result ends when its last entry's duration ends.
+    (i64.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderDuration))
+      (i64.trunc_f64_u (local.get $time)))
+    ;; The result opens with its index.
+    (if (i32.lt_s (call $remoteRasterClipOpen (local.get $writer)) (i32.const 0))
+      (then (drop (call $glintEditClipFailed (local.get $session) (local.get $writer))) (return (call $glintEditWriteFailed (local.get $session)))))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditWriter) (i32.const 0))
+    (local.get $writer))
+
+  ;; Releases the writer after a failure. Returns 0.
+  (func $glintEditWriteFailed (param $session i32) (result i32)
+    (call $remoteRasterClipDestroy (call $glintEditField (local.get $session) (global.get $glintEditWriter)))
+    (call $glintEditSetField (local.get $session) (global.get $glintEditWriter) (i32.const 0))
+    (i32.const 0))

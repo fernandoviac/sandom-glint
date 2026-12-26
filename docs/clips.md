@@ -1,7 +1,7 @@
 # Glint clips
 
-**Status:** NORMATIVE for clip format version 1, which holds the messages
-of Glint format version 8 ([the specification](specification.md)).
+**Status:** NORMATIVE for clip format version 2, which holds the messages
+of Glint format version 16 ([the specification](specification.md)).
 
 A clip is the paint of a document over time, kept in a file or in bytes in
 memory. It holds the Glint messages that a server sends one client, and the
@@ -35,7 +35,7 @@ A clip is a sequence of records. Each record is:
 | Kind | Record | Body |
 | --- | --- | --- |
 | 1 | Header | the fields of "Header" (45 bytes) |
-| 2 | Resource | one Glint resource message: Configuration (2), Font (3), Image (4), Image release (5), Path (6), Glyphs (13), Color glyph (14) or Variation (17) |
+| 2 | Resource | one Glint resource message: Configuration (2), Font (3), Image (4), Image release (5), Path (6), Glyphs (13), Color glyph (14), Variation (17), Canvas data (18) or Canvas (19) |
 | 3 | Frame | presentation time (u64), then one Glint Keyframe (7) or Delta (8) message |
 | 4 | Index | the fields of "Index" |
 | 5 | Segment | the segment name: 1 to 255 bytes of UTF-8 text ("Segments") |
@@ -57,13 +57,13 @@ body:
 | Offset | Field | Type | Value |
 | --- | --- | --- | --- |
 | 0 | signature | 8 bytes | `89 47 4C 43 0D 0A 1A 0A` |
-| 8 | clip format version | u32 | 1 |
-| 12 | Glint format version | u32 | 8: the format version of the messages |
+| 8 | clip format version | u32 | 2 |
+| 12 | Glint format version | u32 | 14: the format version of the messages |
 | 16 | codec | u8 | the codec bit of every compressed part in the clip ("Codecs" in the specification): 1 zstd, 2 deflate-raw, 4 none |
 | 17 | viewport width | f32 | CSS pixels |
 | 21 | viewport height | f32 | CSS pixels |
 | 25 | device scale | f32 | device pixels per CSS pixel |
-| 29 | duration | u64 | the presentation time of the last frame record; 0 in a clip that its writer did not finish |
+| 29 | duration | u64 | the time at which the clip ends: at or after the presentation time of the last frame record, below 2^53; 0 in a clip that its writer did not finish |
 | 37 | index offset | u64 | the offset of the Index record; 0 in a clip that its writer did not finish |
 
 The viewport and the device scale are those of the first Configuration of
@@ -72,25 +72,63 @@ player draws the clip at any size and device scale; the header gives the
 size at which the clip was recorded.
 
 A Header with another signature, another length, a clip format version
-other than 1, a Glint format version other than 8 or a codec that is not
+other than 2, a Glint format version other than 14 or a codec that is not
 one codec bit is error 24, which names the offset of the field and its
 value.
 
 ## Versions
 
 The clip format is not yet declared stable. Until it is, a reader reads
-only the current version: clip format version 1, which holds the messages
-of Glint format version 8.
+only the current version: clip format version 2, which holds the messages
+of Glint format version 16.
 
 - A clip of another clip format version, or with messages of another
   Glint format version, fails with error 24. The error names the version
   that the reader read (its value) and the one version that the reader
-  reads: 1 for the clip format version, at clip offset 10, and 8 for the
+  reads: 2 for the clip format version, at clip offset 10, and 12 for the
   Glint format version, at clip offset 14.
 - A reader does not read an older version, and a writer writes only the
   current version.
 - A change to the format before it is declared stable changes the
   current version. Clips of the earlier version must be written again.
+- A clip of Glint format version 10 is not a clip of version 11. A store
+  of recordings rejects it with error 24, and records it again from its
+  source. Version 11 adds the document drawing (data kind 3 of Canvas
+  data): a clip of version 10 holds each SVG image as an Image of its
+  pixels, which a recorder without a GPU could not make.
+- A clip of Glint format version 11 is not a clip of version 12. A store
+  of recordings rejects it with error 24, and records it again from its
+  source. Version 12 adds the pattern commands (push pattern 24 and pop
+  pattern 25), which draw an SVG pattern as one repeated tile; a clip of
+  version 11 draws each tile of a pattern with commands of its own. Every
+  message of version 11 is a message of version 12 with the same bytes,
+  so a migration writes 12 at the Glint format version and keeps every
+  other byte.
+- A clip of Glint format version 12 is not a clip of version 13. A store
+  of recordings rejects it with error 24, and records it again from its
+  source. Version 13 adds the page index and the page count of a paged
+  document to the Configuration ("Configuration (2)" in
+  [the resources](resources.md)): a clip of version 12 does not say which
+  page each frame shows.
+- A clip of Glint format version 13, 14 or 15 is not a clip of version 16.
+  A store of recordings rejects it with error 24. Versions 14 to 16 change
+  the Hello and the messages of a shared session, which a clip does not
+  hold: every message of such a clip is a message of version 16 with the
+  same bytes, so a migration writes 16 at the Glint format version and
+  keeps every other byte.
+- A clip of clip format version 1 is not a clip of version 2. Version 2
+  lets the duration end after the last frame, so that the last frame of a
+  loop shows for its full time; in version 1 the duration is the time of
+  the last frame, which is a duration of version 2 too.
+  A migration of a clip of version 1 writes 2 at the clip format version
+  and keeps every other byte.
+- A change of either version writes the fixture clips again. The same
+  change writes the recording of the glint session again
+  (`implementation/editor/scenarios/glint-session.json`) with
+  `deno task glint-session` in `implementation/`: the tool runs the session
+  in the JavaScript and the Rust hosts, and writes nothing when they
+  differ. The recording names the SHA-256 of its clip, so the tests of both
+  hosts fail until it is written again.
 
 ## Frames
 
@@ -111,8 +149,12 @@ A frame that breaks one of these rules is error 27 (a presentation time)
 or error 28 (a sequence, a base or a command revision).
 
 The frame shows from its presentation time until the presentation time of
-the next Frame record. The last frame shows from its presentation time on;
-its presentation time is the duration of the clip.
+the next Frame record. The last frame shows from its presentation time
+until the duration of the clip, which the header names; in a clip that
+its writer did not finish, the duration is the presentation time of the
+last frame. A recording of one cycle of a cyclic animation ends at the
+length of the cycle, after its last frame, so that a player that loops it
+shows each frame for its time.
 
 ## Resources
 
@@ -128,7 +170,7 @@ The resource count of each frame (the last field of a Keyframe or Delta
 header) is the number of Resource records before its Frame record. A frame
 whose count differs is error 30.
 
-A clip holds no Hello, Role, Document state or client message. The codec of
+A clip holds no Hello, Session state, Refused, Control request, Document state or client message. The codec of
 the server's Hello is the codec of the header.
 
 ### Configuration at a keyframe
@@ -152,14 +194,17 @@ before the point replaces:
 | Resource | Replaced by |
 | --- | --- |
 | Configuration | the next Configuration |
-| Image of an entry kind and an image index | the next Image or Image release of the same entry kind and index |
+| Image of an entry kind and an image index | the next Image or Image release of the same entry kind and index, and for entry kind 0 the next Canvas of the same index |
 | Path of path kind 0 or 2 and a path index | the next Path of the same path kind and index |
-| Image release | itself: it leaves the list with the Image that it releases |
+| Canvas of an image index | the next Image of entry kind 0, Image release of entry kind 0 or Canvas of the same index |
+| Image release | itself: it leaves the list with the Image or the Canvas that it releases |
 
-A Font, Glyphs, Color glyph or Variation message, and a Path of path kind
-1, stays in the list: the connection numbers fonts, variation keys, color
-glyph slots and color glyph layer paths by the order of these messages,
-and a font file holds the glyph data of every Glyphs message of its font.
+A Font, Glyphs, Color glyph, Variation or Canvas data message, and a Path
+of path kind 1, stays in the list: the connection numbers fonts,
+variation keys, color glyph slots and color glyph layer paths by the
+order of these messages, a font file holds the glyph data of every Glyphs
+message of its font, and a command list or a Canvas message can name
+each Canvas data that the connection installed.
 
 A client that receives the list's messages, then the records from the
 point on, holds every resource that the frames from the point on read,
@@ -198,8 +243,8 @@ the header names. Its body:
 
 An Index whose fields differ from the records of the clip, a header whose
 index offset names no Index record before the end of the clip, and a
-header of a clip with an index whose duration is not the time of the last
-frame are error 31.
+header of a clip with an index whose duration is before the time of the
+last frame are error 31.
 
 A clip without an Index (a writer that did not finish, or a clip that ends
 before its index offset) plays from its start. It cannot seek: a seek is
@@ -230,7 +275,7 @@ the host gives it the time of each display frame:
 - While the clip plays, the presentation time is the host time less the
   host time at which the clip's time 0 was. At the end of a segment, the
   segment-end mode of the player tells what follows ("Segment ends"). At
-  the duration the clip stops and shows its last frame, except in mode
+  its last frame the clip stops and shows that frame, except in mode
   loop.
 - Play at or after the last frame of the segment of the presentation time
   starts again at the start of that segment. In mode continue and in a
@@ -244,7 +289,12 @@ the host gives it the time of each display frame:
   first point after it.
 - At each display frame, the messages that are due go to the client: each
   message up to the last frame at or before the presentation time. The
-  client draws the newest frame. A Hello starts a new client endpoint.
+  client draws the newest frame. A Hello starts a new connection of the
+  client. The client keeps each resource of the connection before that
+  the new connection defines again with the same bytes (a font file, an
+  Image at the same index, Canvas data and a canvas of the same
+  identity), and releases the others after the first frame of the new
+  connection.
 
 The player draws the frame of a presentation time with the pixels of a
 client that receives every message of the clip from its start up to that
@@ -298,9 +348,9 @@ presentation time: after a seek or a press, the segment of the new time.
   segment, the presentation time goes back by the length of the segment
   until it is in the segment, and the player seeks there ("Seeking"). When
   the display frame before the end shows a frame before the last frame,
-  the player first shows the last frame for one display frame. A last
-  segment that holds one frame does not loop: the player pauses on that
-  frame.
+  the player first shows the last frame for one display frame. A segment
+  of length 0, the last segment of a clip that ends at its one frame, does
+  not loop: the player pauses on that frame.
 - In mode continue, the player plays on to the end of the clip, as for a
   clip without segments.
 - At the end of the clip, the player pauses on the last frame in modes
@@ -433,7 +483,7 @@ Hello, and records each message that the server sends:
   when the frame starts a segment or changes the hotspots ("Segments",
   "Hotspots"). A render that changes nothing sends no frame and adds no
   record: the frame before it shows on.
-- A Role or Document state message is not part of the clip.
+- A Session state, Refused, Control request or Document state message is not part of the clip.
 
 The writer acknowledges each frame before the server renders the next one,
 so that the base of each Delta is the frame before it and the server sends
@@ -456,11 +506,12 @@ A store of clips can keep each font file and each image once for all its
 clips. For this, a clip of codec none divides into parts. A part is a
 prefix and a payload, in this order:
 
-- A payload is the compressed part of a Font or an Image message in a
-  Resource record, when that compressed part is not empty. With codec none
-  the compressed part is the payload of the message ("Compressed parts" in
-  the specification): the file ranges of a font file, or the pixel bytes
-  of an image.
+- A payload is the compressed part of a Font, an Image or a Canvas data
+  message in a Resource record, when that compressed part is not empty.
+  With codec none the compressed part is the payload of the message
+  ("Compressed parts" in the specification): the file ranges of a font
+  file, the pixel bytes of an image, or the font file, the image or the
+  command list of a Canvas data message.
 - The prefix of a part is the bytes from the end of the payload before it,
   or from the start of the clip, to the start of its payload.
 - The last part holds the bytes after the last payload as its prefix, and
@@ -474,8 +525,9 @@ The parts have these two properties:
    the payload of a Font message from the font file and the face index
    alone: the same ranges in the same order for one file and one face. It
    writes the payload of an Image message from the pixel rows and the row
-   stride of the image alone. Thus the SHA-256 of a payload can be its key
-   in a store.
+   stride of the image alone. The payload of a Canvas data message is the
+   data that its identity names. Thus the SHA-256 of a payload can be its
+   key in a store.
 
 A Font message whose file source is an earlier font of the same face has
 an empty compressed part, and so no payload. A Glyphs message is not a
@@ -493,15 +545,16 @@ offset is a byte offset in the clip unless the table names another.
 
 | Code | Name | Offset | Value |
 | --- | --- | --- | --- |
-| 24 | Not a clip of version 1 with messages of format 8 | the offset of the header field in the clip | the field: a signature byte, the body length, a version or the codec. At a version field (offset 10 or 14), the reader also names the one version that it reads ("Versions") |
+| 24 | Not a clip of version 2 with messages of format 16 | the offset of the header field in the clip | the field: a signature byte, the body length, a version or the codec. At a version field (offset 10 or 14), the reader also names the one version that it reads ("Versions") |
 | 25 | Unknown record kind | the offset of the record | the kind |
 | 26 | A record out of the order of a clip | the offset of the record; for a writer, the length of the clip written so far | the record kind, or the message kind for a message that a record cannot hold; 0 for a clip without a frame or a frame without a server message; 5 for a Segment record before a Delta, or a second segment before one frame |
 | 27 | A presentation time that is not after the time of the frame before it, or a first time that is not 0; for a writer, a time or a keyframe interval that is not a whole number of microseconds | the offset of the Frame record | the presentation time in milliseconds |
 | 28 | A sequence that does not follow the frame before it, a Delta base that is not the frame before it, or a command revision that is not the sequence | the offset of the Frame record | the sequence, the base or the command revision |
 | 29 | A record that ends after the clip, or a varint of more than five bytes | the offset of the record | the body length |
 | 30 | A frame whose resource count is not the number of Resource records before it | the offset of the Frame record | the frame's resource count |
-| 31 | An Index that differs from the records, a header index offset that names no Index record, or a header duration that is not the time of the last frame of a clip with an index | the offset of the first differing byte of the Index, or of the header field | the byte, or the header field (the duration in milliseconds) |
+| 31 | An Index that differs from the records, a header index offset that names no Index record, or a header duration before the time of the last frame, or of 2^53 or more, of a clip with an index | the offset of the first differing byte of the Index, or of the header field | the byte, or the header field (the duration in milliseconds) |
 | 32 | A seek in a clip without an Index | the index offset of the header | the clip length |
 | 33 | A segment name that is empty, longer than 255 bytes or holds `@`, or that is the name of an earlier segment | the offset of the Segment record; for a writer, the length of the clip written so far | the name length, or the number of the earlier segment of that name (the first segment is number 0) |
 | 34 | A Hotspots record whose fields do not fill its body exactly, or a hotspot with a value that is not finite, a width or a height that is not above 0, a time of 2^53 or more, or a target name of no byte or more than 255 bytes; for a writer, a `data-glint-hotspot` value without such a name and a CSS time | the offset of the Hotspots record; for a writer, the length of the clip written so far | the number of the hotspot in the record (the first is number 0), or the hotspot count for bytes after the last hotspot |
 | 35 | A hotspot whose target is not a segment of the clip, or whose time is after the length of its target segment | the offset of the Hotspots record | the number of the hotspot in the record |
+| 38 | An edit that pastes frames of a clip whose resources that the connection numbers by their order (Font, Glyphs, Color glyph, Variation, Canvas data, a Path of path kind 1) differ from those of the result | the offset of the Resource record in the clip of the pasted frames | the number of the first resource of that order that differs |

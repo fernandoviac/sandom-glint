@@ -1,4 +1,4 @@
-// Decodes and validates the six streams of a Glint frame of format 8
+// Decodes and validates the six streams of a Glint frame of format 16
 // (docs/streams.md). The record layouts come from the tables of
 // docs/streams.md: each table that follows a `<!-- record: NAME SIZE -->`
 // marker gives the fields of record NAME, SIZE bytes. This module holds
@@ -87,13 +87,13 @@ function readRecord(view, at, record) {
 }
 
 // The command opcodes and their records (docs/streams.md, "Command
-// opcodes"). Opcodes 0, 19, 21 and 24 to 255 are not commands.
+// opcodes"). Opcodes 0, 19, 21 and 26 to 255 are not commands.
 export const COMMAND_OPCODES = new Map([
   [1, "rect"], [2, "text"], [3, "image"], [4, "box-shadow"], [5, "push-clip"], [6, "pop-clip"],
   [7, "push-group"], [8, "pop-group"], [9, "svg-path"], [10, "push-backdrop-filter"], [11, "pop-backdrop-filter"],
   [12, "push-mask"], [13, "push-mask-layer"], [14, "pop-mask-layer"], [15, "push-background"],
   [16, "push-blend-layer"], [17, "pop-blend-layer"], [18, "pop-background"], [20, "set-scroll"],
-  [22, "scrollbar"], [23, "color-glyph"],
+  [22, "scrollbar"], [23, "color-glyph"], [24, "push-pattern"], [25, "pop-pattern"],
 ]);
 
 // The index space of each image kind and of each path kind: entry k is
@@ -116,7 +116,7 @@ const EXTENSIONS = new Map([
 // The closing opcode of each opening opcode (docs/streams.md, "Order of
 // the commands"). Push clip and pop clip nest on the clip stack; the other
 // opening and closing commands nest on the group stack.
-const CLOSERS = new Map([[5, 6], [7, 8], [10, 11], [13, 14], [15, 18], [16, 17]]);
+const CLOSERS = new Map([[5, 6], [7, 8], [10, 11], [13, 14], [15, 18], [16, 17], [24, 25]]);
 const OPENERS = new Map([...CLOSERS].map(([open, close]) => [close, open]));
 const CLIP_STACK_OPCODES = new Set([5, 6]);
 

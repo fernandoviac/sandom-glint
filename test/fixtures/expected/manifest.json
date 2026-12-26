@@ -1,6 +1,198 @@
 {
   "frames": [
     {
+      "clip": "canvas-2d",
+      "time": 0,
+      "file": "canvas-2d/0.png",
+      "width": 320,
+      "height": 200,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "canvas-2d",
+      "time": 500000,
+      "file": "canvas-2d/500000.png",
+      "width": 320,
+      "height": 200,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "canvas-2d",
+      "time": 1000000,
+      "file": "canvas-2d/1000000.png",
+      "width": 320,
+      "height": 200,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "canvas-2d",
+      "time": 1500000,
+      "file": "canvas-2d/1500000.png",
+      "width": 320,
+      "height": 200,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "colr-glyphs",
+      "time": 0,
+      "file": "colr-glyphs/0.png",
+      "width": 640,
+      "height": 260,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "configuration",
+      "time": 0,
+      "file": "configuration/0.png",
+      "width": 600,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "configuration",
+      "time": 500000,
+      "file": "configuration/500000.png",
+      "width": 600,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "configuration",
+      "time": 1000000,
+      "file": "configuration/1000000.png",
+      "width": 600,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 0,
+      "file": "content-kinds/0.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 33333,
+      "file": "content-kinds/33333.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 500000,
+      "file": "content-kinds/500000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 1000000,
+      "file": "content-kinds/1000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 1033333,
+      "file": "content-kinds/1033333.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 1066666,
+      "file": "content-kinds/1066666.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 1533333,
+      "file": "content-kinds/1533333.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "content-kinds",
+      "time": 2000000,
+      "file": "content-kinds/2000000.png",
+      "width": 1280,
+      "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
       "clip": "dashboard-motion",
       "time": 0,
       "file": "dashboard-motion/0.png",
@@ -198,6 +390,138 @@
       "file": "glint-hotspots/2000000.png",
       "width": 1280,
       "height": 800,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "glyph-kinds",
+      "time": 0,
+      "file": "glyph-kinds/0.png",
+      "width": 640,
+      "height": 380,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "image-kinds",
+      "time": 0,
+      "file": "image-kinds/0.png",
+      "width": 720,
+      "height": 360,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "image-kinds",
+      "time": 500000,
+      "file": "image-kinds/500000.png",
+      "width": 720,
+      "height": 360,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "image-kinds",
+      "time": 1000000,
+      "file": "image-kinds/1000000.png",
+      "width": 720,
+      "height": 360,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "paint-kinds",
+      "time": 0,
+      "file": "paint-kinds/0.png",
+      "width": 480,
+      "height": 340,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "scrolling",
+      "time": 0,
+      "file": "scrolling/0.png",
+      "width": 720,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "scrolling",
+      "time": 250000,
+      "file": "scrolling/250000.png",
+      "width": 720,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "scrolling",
+      "time": 500000,
+      "file": "scrolling/500000.png",
+      "width": 720,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "scrolling",
+      "time": 750000,
+      "file": "scrolling/750000.png",
+      "width": 720,
+      "height": 400,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "svg-paths",
+      "time": 0,
+      "file": "svg-paths/0.png",
+      "width": 720,
+      "height": 472,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
+      "clip": "svg-paths",
+      "time": 500000,
+      "file": "svg-paths/500000.png",
+      "width": 720,
+      "height": 472,
       "tolerance": {
         "channel": 2,
         "pixels": 500,

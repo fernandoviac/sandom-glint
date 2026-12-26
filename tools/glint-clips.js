@@ -1,4 +1,4 @@
-// Reads a Glint clip of clip format version 1 (docs/clips.md): its Header,
+// Reads a Glint clip of clip format version 2 (docs/clips.md): its Header,
 // then each record, with the Glint message of each Resource and Frame
 // record read as the messages of one connection
 // (tools/inspect.js, createMessageReader), and the segments and
@@ -8,7 +8,7 @@
 
 import { createMessageReader, FORMAT_VERSION, readVarint, RECORDS } from "./inspect.js";
 
-export const CLIP_VERSION = 1;
+export const CLIP_VERSION = 2;
 export const CLIP_SIGNATURE = Object.freeze([0x89, 0x47, 0x4C, 0x43, 0x0D, 0x0A, 0x1A, 0x0A]);
 export const RECORD_KINDS = new Map([[1, "Header"], [2, "Resource"], [3, "Frame"], [4, "Index"], [5, "Segment"], [6, "Hotspots"]]);
 const HEADER_BODY = 45;
@@ -20,9 +20,10 @@ const DELTA = 8;
 const IMAGE = 4;
 const IMAGE_RELEASE = 5;
 const PATH = 6;
+const CANVAS = 19;
 const COLOR_GLYPH_LAYER_PATH_KIND = 1;
 // The Glint resource message kinds that a Resource record holds.
-const RESOURCE_KINDS = new Set([2, 3, 4, 5, 6, 13, 14, 17]);
+const RESOURCE_KINDS = new Set([2, 3, 4, 5, 6, 13, 14, 17, 18, 19]);
 // The largest presentation time: a JavaScript number holds every
 // microsecond to it.
 const TIME_LIMIT = 2n ** 53n;
@@ -80,7 +81,7 @@ export function readClip(bytes, records = RECORDS) {
   const header = readClipHeader(bytes);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const reader = createMessageReader(records);
-  reader.read(Uint8Array.of(HELLO, 5, FORMAT_VERSION, 0, 0, 0, header.codec), 0);
+  reader.read(Uint8Array.of(HELLO, 6, 1, FORMAT_VERSION, 0, 0, 0, header.codec), 0);
   const list = [];
   let resourceCount = 0;
   let configuration = false;
@@ -197,8 +198,8 @@ export function readClip(bytes, records = RECORDS) {
     if (header.indexOffset !== indexRecord.offset) {
       throw new RangeError(`The clip header names index offset ${header.indexOffset}; the Index record is at byte ${indexRecord.offset} (error 31)`);
     }
-    if (header.duration !== previous.time) {
-      throw new RangeError(`The clip header names duration ${header.duration} µs; its last Frame record is at ${previous.time} µs (error 31)`);
+    if (header.duration < previous.time || header.duration >= 2 ** 53) {
+      throw new RangeError(`The clip header names duration ${header.duration} µs; its last Frame record is at ${previous.time} µs, and the duration is at or after it and below 2^53 µs (error 31)`);
     }
     checkIndex(index, points, resources, segments, hotspots, indexRecord.offset);
   }
@@ -284,12 +285,14 @@ function keyframePoints(list, resources) {
 }
 
 // The key of the resource that a later message replaces: the
-// Configuration, an image index of an entry kind or a path index of path
-// kind 0 or 2; null for a Font, Glyphs, Color glyph, Variation or a Path of
-// kind 1, which no message replaces.
+// Configuration, an image index of an entry kind (a Canvas holds an index
+// of kind 0) or a path index of path kind 0 or 2; null for a Font, Glyphs,
+// Color glyph, Variation, Canvas data or a Path of kind 1, which no message
+// replaces.
 function resourceKey(message) {
   if (message.kind === CONFIGURATION) return "configuration";
   if (message.kind === IMAGE || message.kind === IMAGE_RELEASE) return `image ${message.entryKind} ${message.image}`;
+  if (message.kind === CANVAS) return `image 0 ${message.image}`;
   if (message.kind === PATH && message.pathKind !== COLOR_GLYPH_LAYER_PATH_KIND) return `path ${message.pathKind} ${message.path}`;
   return null;
 }

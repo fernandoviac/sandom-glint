@@ -8,9 +8,11 @@
     "remote-raster-input.watpart",
     "remote-raster-color.watpart",
     "remote-raster-format.watpart",
+    "remote-raster-canvas.watpart",
     "remote-raster-plane.watpart",
     "remote-raster-clip.watpart",
     "remote-raster-clip-segments.watpart",
-    "remote-raster-inspect.watpart"
+    "remote-raster-inspect.watpart",
+    "remote-raster-edit.watpart"
   ]
 }

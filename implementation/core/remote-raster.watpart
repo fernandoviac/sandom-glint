@@ -1,6 +1,6 @@
   ;; The remote raster stream (docs/specifications/remote-raster-stream.md;
-  ;; the Glint stream format 8). A server endpoint encodes the six
-  ;; plan-input streams of each frame in the records of format 8
+  ;; the Glint stream format 16). A server endpoint encodes the six
+  ;; plan-input streams of each frame in the records of format 16
   ;; (remote-raster-format.watpart) as a keyframe or as a delta against the
   ;; frame the client acknowledged, and writes the resource messages. A
   ;; client endpoint reads every message, decodes frames into complete
@@ -8,28 +8,54 @@
   ;; host copies bytes into the spans these exports give, runs zstd over
   ;; the payload span, and moves each finished message.
 
-  (global $REMOTE_RASTER_VERSION i32 (i32.const 8))
-  (global $REMOTE_RASTER_KIND_HELLO i32 (i32.const 1))
-  (global $REMOTE_RASTER_KIND_CONFIGURATION i32 (i32.const 2))
-  (global $REMOTE_RASTER_KIND_FONT i32 (i32.const 3))
-  (global $REMOTE_RASTER_KIND_IMAGE i32 (i32.const 4))
-  (global $REMOTE_RASTER_KIND_IMAGE_RELEASE i32 (i32.const 5))
-  (global $REMOTE_RASTER_KIND_PATH i32 (i32.const 6))
-  (global $REMOTE_RASTER_KIND_KEYFRAME i32 (i32.const 7))
-  (global $REMOTE_RASTER_KIND_DELTA i32 (i32.const 8))
-  (global $REMOTE_RASTER_KIND_ACKNOWLEDGE i32 (i32.const 9))
-  (global $REMOTE_RASTER_KIND_INPUT i32 (i32.const 10))
-  (global $REMOTE_RASTER_KIND_SIZE i32 (i32.const 11))
-  (global $REMOTE_RASTER_KIND_DOCUMENT_STATE i32 (i32.const 12))
-  (global $REMOTE_RASTER_KIND_GLYPHS i32 (i32.const 13))
-  (global $REMOTE_RASTER_KIND_COLOR_GLYPH i32 (i32.const 14))
-  (global $REMOTE_RASTER_KIND_TAKE_CONTROL i32 (i32.const 15))
-  (global $REMOTE_RASTER_KIND_ROLE i32 (i32.const 16))
-  (global $REMOTE_RASTER_KIND_VARIATION i32 (i32.const 17))
-  ;; Roles of a Role message.
-  (global $REMOTE_RASTER_ROLE_VIEWER i32 (i32.const 0))
-  (global $REMOTE_RASTER_ROLE_CONTROLLER i32 (i32.const 1))
-  (global $REMOTE_RASTER_STREAM_COUNT i32 (i32.const 6))
+  (global $REMOTE_RASTER_VERSION i32 (i32.const 16)) (; host ;)
+  (global $REMOTE_RASTER_KIND_HELLO i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_KIND_CONFIGURATION i32 (i32.const 2)) (; host ;)
+  (global $REMOTE_RASTER_KIND_FONT i32 (i32.const 3)) (; host ;)
+  (global $REMOTE_RASTER_KIND_IMAGE i32 (i32.const 4)) (; host ;)
+  (global $REMOTE_RASTER_KIND_IMAGE_RELEASE i32 (i32.const 5)) (; host ;)
+  (global $REMOTE_RASTER_KIND_PATH i32 (i32.const 6)) (; host ;)
+  (global $REMOTE_RASTER_KIND_KEYFRAME i32 (i32.const 7)) (; host ;)
+  (global $REMOTE_RASTER_KIND_DELTA i32 (i32.const 8)) (; host ;)
+  (global $REMOTE_RASTER_KIND_ACKNOWLEDGE i32 (i32.const 9)) (; host ;)
+  (global $REMOTE_RASTER_KIND_INPUT i32 (i32.const 10)) (; host ;)
+  (global $REMOTE_RASTER_KIND_SIZE i32 (i32.const 11)) (; host ;)
+  (global $REMOTE_RASTER_KIND_DOCUMENT_STATE i32 (i32.const 12)) (; host ;)
+  (global $REMOTE_RASTER_KIND_GLYPHS i32 (i32.const 13)) (; host ;)
+  (global $REMOTE_RASTER_KIND_COLOR_GLYPH i32 (i32.const 14)) (; host ;)
+  (global $REMOTE_RASTER_KIND_TAKE_CONTROL i32 (i32.const 15)) (; host ;)
+  (global $REMOTE_RASTER_KIND_SESSION_STATE i32 (i32.const 16)) (; host ;)
+  (global $REMOTE_RASTER_KIND_VARIATION i32 (i32.const 17)) (; host ;)
+  (global $REMOTE_RASTER_KIND_REFUSED i32 (i32.const 20)) (; host ;)
+  (global $REMOTE_RASTER_KIND_REQUEST_CONTROL i32 (i32.const 21)) (; host ;)
+  (global $REMOTE_RASTER_KIND_CONTROL_REQUEST i32 (i32.const 22)) (; host ;)
+  (global $REMOTE_RASTER_KIND_CONTROL_ANSWER i32 (i32.const 23)) (; host ;)
+  (global $REMOTE_RASTER_KIND_FOLDER_SHARED i32 (i32.const 24)) (; host ;)
+  (global $REMOTE_RASTER_KIND_FOLDER_CLOSED i32 (i32.const 25)) (; host ;)
+  (global $REMOTE_RASTER_KIND_FOLDER_REQUEST i32 (i32.const 26)) (; host ;)
+  (global $REMOTE_RASTER_KIND_FOLDER_ANSWER i32 (i32.const 27)) (; host ;)
+  ;; The shared folders (the specification's "Shared folders"): the last
+  ;; operation and status, the longest name of a shared folder, and the most
+  ;; bytes of a read or a write.
+  (global $REMOTE_RASTER_FOLDER_LAST_OPERATION i32 (i32.const 6))
+  (global $REMOTE_RASTER_FOLDER_LAST_STATUS i32 (i32.const 6))
+  (global $REMOTE_RASTER_FOLDER_NAME_LIMIT i32 (i32.const 255))
+  (global $REMOTE_RASTER_FOLDER_DATA_LIMIT i32 (i32.const 1048576))
+  (global $REMOTE_RASTER_FOLDER_OPERATION_READ i32 (i32.const 1))
+  (global $REMOTE_RASTER_FOLDER_OPERATION_WRITE i32 (i32.const 2))
+  ;; The bits of the grants of a Session state message (the
+  ;; specification's "Grants").
+  (global $REMOTE_RASTER_GRANT_TAKE_CONTROL i32 (i32.const 0)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_REQUEST_CONTROL i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_INPUT i32 (i32.const 2)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_PASTE i32 (i32.const 3)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_COPY_OUT i32 (i32.const 4)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_UPLOAD i32 (i32.const 5)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_DOWNLOAD i32 (i32.const 6)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_FOLDER_READ i32 (i32.const 7)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_FOLDER_WRITE i32 (i32.const 8)) (; host ;)
+  (global $REMOTE_RASTER_GRANT_SEE_PARTICIPANTS i32 (i32.const 9)) (; host ;)
+  (global $REMOTE_RASTER_STREAM_COUNT i32 (i32.const 6)) (; host ;)
   (global $REMOTE_RASTER_STREAM_COMMANDS i32 (i32.const 0))
   (global $REMOTE_RASTER_STREAM_GLYPHS i32 (i32.const 1))
   (global $REMOTE_RASTER_STREAM_SCROLL_TABLE i32 (i32.const 2))
@@ -39,59 +65,60 @@
   (global $REMOTE_RASTER_OPERATION_INSERT i32 (i32.const 8))
   (global $REMOTE_RASTER_OPERATION_END i32 (i32.const 255))
   (global $REMOTE_RASTER_WINDOW i32 (i32.const 32))
-  (global $REMOTE_RASTER_ERROR_KIND i32 (i32.const 1))
+  (global $REMOTE_RASTER_INDEX_RECORD i32 (i32.const 56))
+  (global $REMOTE_RASTER_ERROR_KIND i32 (i32.const 1)) (; host ;)
   (global $REMOTE_RASTER_ERROR_VARINT i32 (i32.const 2))
-  (global $REMOTE_RASTER_ERROR_SHORT_BODY i32 (i32.const 3))
-  (global $REMOTE_RASTER_ERROR_OPERATION i32 (i32.const 4))
-  (global $REMOTE_RASTER_ERROR_COPY_RANGE i32 (i32.const 5))
-  (global $REMOTE_RASTER_ERROR_STREAM_ORDER i32 (i32.const 6))
-  (global $REMOTE_RASTER_ERROR_BASE i32 (i32.const 7))
+  (global $REMOTE_RASTER_ERROR_SHORT_BODY i32 (i32.const 3)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_OPERATION i32 (i32.const 4)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_COPY_RANGE i32 (i32.const 5)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_STREAM_ORDER i32 (i32.const 6)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_BASE i32 (i32.const 7)) (; host ;)
   (global $REMOTE_RASTER_ERROR_FONT_INDEX i32 (i32.const 8))
   (global $REMOTE_RASTER_ERROR_ALLOCATION i32 (i32.const 9))
-  (global $REMOTE_RASTER_ERROR_VERSION i32 (i32.const 10))
+  (global $REMOTE_RASTER_ERROR_VERSION i32 (i32.const 10)) (; host ;)
   (global $REMOTE_RASTER_ERROR_SEQUENCE i32 (i32.const 11))
   (global $REMOTE_RASTER_ERROR_STATE i32 (i32.const 12))
-  (global $REMOTE_RASTER_ERROR_PATH i32 (i32.const 13))
+  (global $REMOTE_RASTER_ERROR_PATH i32 (i32.const 13)) (; host ;)
   (global $REMOTE_RASTER_ERROR_CAPACITY i32 (i32.const 14))
   (global $REMOTE_RASTER_ERROR_CODEC i32 (i32.const 15))
-  (global $REMOTE_RASTER_ERROR_CANVAS i32 (i32.const 16))
+  (global $REMOTE_RASTER_ERROR_CANVAS i32 (i32.const 16)) (; host ;)
   (global $REMOTE_RASTER_ERROR_FONT_FILE i32 (i32.const 17))
   (global $REMOTE_RASTER_ERROR_COMMAND i32 (i32.const 18))
-  (global $REMOTE_RASTER_ERROR_RECORD i32 (i32.const 19))
-  (global $REMOTE_RASTER_ERROR_COLOR_GLYPH i32 (i32.const 20))
+  (global $REMOTE_RASTER_ERROR_RECORD i32 (i32.const 19)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_COLOR_GLYPH i32 (i32.const 20)) (; host ;)
   ;; A stream of a frame whose length or request row breaks its record
   ;; rules (remote_raster_frame_decode).
   (global $REMOTE_RASTER_ERROR_STREAM_RECORD i32 (i32.const 21))
-  ;; An image whose encoding format 8 does not carry: an ICC transfer
+  ;; An image whose encoding format 16 does not carry: an ICC transfer
   ;; function, or an enumeration value outside the format's table.
-  (global $REMOTE_RASTER_ERROR_IMAGE_ENCODING i32 (i32.const 22))
-  ;; An Image, Image release or Path message whose kind format 8 does not
+  (global $REMOTE_RASTER_ERROR_IMAGE_ENCODING i32 (i32.const 22)) (; host ;)
+  ;; An Image, Image release, Path or Canvas message whose kind format 16 does not
   ;; have, or whose index is outside the index space of its kind. The
   ;; offset is the kind, the value the index.
-  (global $REMOTE_RASTER_ERROR_RESOURCE_INDEX i32 (i32.const 23))
+  (global $REMOTE_RASTER_ERROR_RESOURCE_INDEX i32 (i32.const 23)) (; host ;)
   ;; Codecs of the compressed parts, one bit each in a Hello.
-  (global $REMOTE_RASTER_CODEC_ZSTD i32 (i32.const 1))
-  (global $REMOTE_RASTER_CODEC_DEFLATE_RAW i32 (i32.const 2))
+  (global $REMOTE_RASTER_CODEC_ZSTD i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_CODEC_DEFLATE_RAW i32 (i32.const 2)) (; host ;)
   ;; No compression: the compressed part is the payload itself. A clip
   ;; recorder offers it, so that a host without a synchronous compressor
   ;; records, and the file compresses as a whole.
-  (global $REMOTE_RASTER_CODEC_NONE i32 (i32.const 4))
+  (global $REMOTE_RASTER_CODEC_NONE i32 (i32.const 4)) (; host ;)
   ;; The kinds of a host image entry (remote_raster_image_present).
-  (global $REMOTE_RASTER_ENTRY_DECODED i32 (i32.const 0))
-  (global $REMOTE_RASTER_ENTRY_GLYPH_BITMAP i32 (i32.const 1))
-  (global $REMOTE_RASTER_ENTRY_CANVAS i32 (i32.const 2))
-  (global $REMOTE_RASTER_ENTRY_CLIENT_DRAWN i32 (i32.const 3))
-  (global $REMOTE_RASTER_ENTRY_NO_RASTER i32 (i32.const 4))
+  (global $REMOTE_RASTER_ENTRY_DECODED i32 (i32.const 0)) (; host ;)
+  (global $REMOTE_RASTER_ENTRY_GLYPH_BITMAP i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_ENTRY_CANVAS i32 (i32.const 2)) (; host ;)
+  (global $REMOTE_RASTER_ENTRY_CLIENT_DRAWN i32 (i32.const 3)) (; host ;)
+  (global $REMOTE_RASTER_ENTRY_NO_RASTER i32 (i32.const 4)) (; host ;)
   ;; The header fields of a received message, by index
   ;; (remote_raster_field). Each message kind numbers its fields from 0 in
   ;; the order of its body.
   (global $REMOTE_RASTER_FIELD_COUNT i32 (i32.const 32))
   ;; Image entry kinds.
-  (global $REMOTE_RASTER_IMAGE_DECODED i32 (i32.const 0))
-  (global $REMOTE_RASTER_IMAGE_GLYPH_BITMAP i32 (i32.const 1))
+  (global $REMOTE_RASTER_IMAGE_DECODED i32 (i32.const 0)) (; host ;)
+  (global $REMOTE_RASTER_IMAGE_GLYPH_BITMAP i32 (i32.const 1)) (; host ;)
 
   ;; Endpoint state. A span is three words: pointer, length, capacity.
-  (global $remoteRasterStateSize i32 (i32.const 1188))
+  (global $remoteRasterStateSize i32 (i32.const 1676))
   (global $remoteRasterErrorCode i32 (i32.const 0))
   (global $remoteRasterErrorOffset i32 (i32.const 4))
   (global $remoteRasterErrorValue i32 (i32.const 8))
@@ -100,7 +127,9 @@
   (global $remoteRasterCompressed i32 (i32.const 36))
   (global $remoteRasterHeader i32 (i32.const 48))
   (global $remoteRasterInput i32 (i32.const 60))
-  (global $remoteRasterIndex i32 (i32.const 72))
+  ;; Scratch of one operation: the run list of a request sort, the engine
+  ;; record of a received Path.
+  (global $remoteRasterScratch i32 (i32.const 72))
   ;; The payload pointer and length when the payload borrows other memory
   ;; (a font file in the engine's font table); 0 when it is the span.
   (global $remoteRasterBorrowed i32 (i32.const 84))
@@ -110,7 +139,7 @@
   ;; A slot is six spans of the engine records (72 bytes), then its
   ;; sequence (72), its command revision (76), its status (80: 0 free, 1 in
   ;; flight on a server or kept on a client), its payload bytes (84) and
-  ;; six spans of the format 8 records (88). A server writes the engine
+  ;; six spans of the format 16 records (88). A server writes the engine
   ;; spans and encodes the wire spans; a client receives the wire spans
   ;; and decodes the engine spans.
   (global $remoteRasterSlots i32 (i32.const 100))
@@ -118,8 +147,16 @@
   (global $remoteRasterSlotWire i32 (i32.const 88))
   ;; At most this many frames are in flight, and a frame leaves while the
   ;; frames in flight hold fewer payload bytes than the budget.
-  (global $REMOTE_RASTER_FRAMES_IN_FLIGHT i32 (i32.const 16))
+  (global $REMOTE_RASTER_FRAMES_IN_FLIGHT i32 (i32.const 16)) (; host ;)
   (global $REMOTE_RASTER_BYTES_IN_FLIGHT i32 (i32.const 131072))
+  ;; A frame also leaves only while the frames in flight hold fewer span
+  ;; bytes than this ($remoteRasterInFlightMemory): each holds its format 16
+  ;; records until its Acknowledge, and a viewer
+  ;; that acknowledges late would otherwise hold sixteen frames of a large
+  ;; page. A held-back frame waits as the pending frame, which the next
+  ;; render replaces.
+  (global $REMOTE_RASTER_MEMORY_IN_FLIGHT i32 (i32.const 2097152))
+  (global $remoteRasterInFlightMemory i32 (i32.const 1672))
   ;; Server: the frames in flight, the base and the pending frame. Client:
   ;; the frames from the newest received base on, and the frame it writes;
   ;; the client never uses the pending slot.
@@ -130,6 +167,9 @@
   (global $remoteRasterRolePending i32 (i32.const 324))
   ;; Server: the frames in flight and their payload bytes.
   (global $remoteRasterInFlightCount i32 (i32.const 320))
+  ;; Server: the most frames in flight for this connection, from 1 to
+  ;; $REMOTE_RASTER_FRAMES_IN_FLIGHT (remote_raster_frames_in_flight_set).
+  (global $remoteRasterInFlightLimit i32 (i32.const 1668))
   (global $remoteRasterInFlightBytes i32 (i32.const 340))
   ;; Bit 0 base present, bit 2 pending, bit 3 keyframe required, bit 4 a
   ;; keyframe in flight that no Acknowledge reached yet.
@@ -192,7 +232,7 @@
   (global $remoteRasterColorCursor i32 (i32.const 1048))
   (global $remoteRasterColorSlotMap i32 (i32.const 1052))
   (global $remoteRasterColorPathMap i32 (i32.const 1064))
-  ;; Server scratch of the format 8 encoder (remote-raster-format.watpart):
+  ;; Server scratch of the format 16 encoder (remote-raster-format.watpart):
   ;; the wire number of each engine scroll reference (u32 each), the (stop
   ;; count, stop index) rows of the frame's stop sets, and the engine node
   ;; of each scrollbar group (u32 each).
@@ -214,7 +254,13 @@
   ;; image (remote-raster-plane.watpart).
   (global $remoteRasterPlaneCursor i32 (i32.const 1140))
   (global $remoteRasterPlaneOrdinal i32 (i32.const 1144))
-  ;; 1148 to 1159: not used.
+  ;; Client: 1 once the endpoint applied a resource message
+  ;; (remote_raster_apply). The resources it installed in the engine (the
+  ;; engine fonts of its font order, each holding one registration, and its
+  ;; Color glyph cache and path slots) are the connection's, and the
+  ;; endpoint releases them at destroy ($remoteRasterClientRelease).
+  (global $remoteRasterClient i32 (i32.const 1148))
+  ;; 1152 to 1159: not used.
   ;; Server: the variation keys of the connection that a Variation message
   ;; defined. Client: the control block of each variation key (u32 each,
   ;; indexed by the key; 0: none), which the engine's variation controls
@@ -232,6 +278,37 @@
   (global $remoteRasterResourcesSent i32 (i32.const 1176))
   (global $remoteRasterResourcesReceived i32 (i32.const 1180))
   (global $remoteRasterAppliedSequence i32 (i32.const 1184))
+  ;; Server: the index of the delta encoder, one record of
+  ;; $REMOTE_RASTER_INDEX_RECORD bytes for each stream
+  ;; ($remoteRasterIndexRecord). It stays from frame to frame, and the
+  ;; endpoint frees it.
+  (global $remoteRasterDeltaIndex i32 (i32.const 1188))
+  ;; Server: the connection number + 1 of each engine slot of the SVG paths
+  ;; (path kind 0), the text stroke paths (path kind 2), the decoded
+  ;; images (image kind 0) and the color glyph bitmaps (image kind 1), u32
+  ;; each, indexed by the engine slot (the engine index less the base of
+  ;; its kind; 0: no number), each map followed by the count of its
+  ;; numbers ($remoteRasterNumberFrame).
+  (global $remoteRasterSvgPathMap i32 (i32.const 1524))
+  (global $remoteRasterSvgPathCount i32 (i32.const 1536))
+  (global $remoteRasterStrokePathMap i32 (i32.const 1540))
+  (global $remoteRasterStrokePathCount i32 (i32.const 1552))
+  (global $remoteRasterDecodedImageMap i32 (i32.const 1556))
+  (global $remoteRasterDecodedImageCount i32 (i32.const 1568))
+  (global $remoteRasterBitmapImageMap i32 (i32.const 1572))
+  (global $remoteRasterBitmapImageCount i32 (i32.const 1584))
+  ;; Server: the path rows of the pending frame in the order of their Path
+  ;; messages, (order key u32, engine path index u32) each
+  ;; ($remoteRasterPathOrderBuild); the row cursor walks it.
+  (global $remoteRasterPathOrder i32 (i32.const 1588))
+  ;; 1644 to 1655: the font files of a document drawing writer
+  ;; (remote-raster-canvas.watpart).
+  ;; 1600 to 1643: the Canvas data ledger and the scratch identity
+  ;; (remote-raster-canvas.watpart).
+  ;; Client, after a restart: the engine fonts of the connection before it
+  ;; (u32 each), which stay registered until the new connection installed
+  ;; its fonts ($remoteRasterReleaseRetired).
+  (global $remoteRasterRetiredFonts i32 (i32.const 1656))
 
   (func $remoteRasterFail (param $state i32) (param $code i32) (param $offset i32) (param $value i32) (result i32)
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterErrorCode)) (local.get $code))
@@ -252,19 +329,100 @@
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRoleBase)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRolePending)) (i32.const 1))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterNextSequence)) (i32.const 1))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightLimit)) (global.get $REMOTE_RASTER_FRAMES_IN_FLIGHT))
     (local.get $state))
+
+  ;; Server: at most $count frames of this connection are in flight, from
+  ;; 1 to $REMOTE_RASTER_FRAMES_IN_FLIGHT. A clip recorder takes 1: each
+  ;; Delta of a clip comes from the frame before it, which the recorder
+  ;; acknowledges before the next leaves. Returns 1, or 0 for a count out
+  ;; of range.
+  (func (export "remote_raster_frames_in_flight_set") (param $state i32) (param $count i32) (result i32)
+    (if (i32.or (i32.lt_s (local.get $count) (i32.const 1)) (i32.gt_s (local.get $count) (global.get $REMOTE_RASTER_FRAMES_IN_FLIGHT)))
+      (then (return (i32.const 0))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightLimit)) (local.get $count))
+    (i32.const 1))
+
+  ;; Client: releases what the connection installed in the engine: its
+  ;; Color glyph cache and path slots ($remoteRasterColorGlyphsRelease),
+  ;; then one registration of each font of its font order, and the file
+  ;; identities whose files went with them, so that a
+  ;; runtime plays connection after connection without growth. A font that
+  ;; another holder registered too stays.
+  (func $remoteRasterClientRelease (param $state i32)
+    (local $order i32) (local $index i32) (local $count i32)
+    (call $remoteRasterColorGlyphsRelease (local.get $state))
+    (local.set $order (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)))
+    (local.set $count (i32.shr_u (i32.load offset=4 (local.get $order)) (i32.const 2)))
+    (block $done (loop $fonts
+      (br_if $done (i32.ge_u (local.get $index) (local.get $count)))
+      (drop (call $fontInstanceRelease (i32.load (i32.add (i32.load (local.get $order)) (i32.shl (local.get $index) (i32.const 2))))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $fonts)))
+    (i32.store offset=4 (local.get $order) (i32.const 0))
+    (call $remoteRasterKnownFilesPrune))
+
+  ;; Client: releases the engine fonts of the connection before a restart.
+  ;; A font that the new connection registered too stays: the engine counts
+  ;; each registration.
+  (func $remoteRasterReleaseRetired (export "remote_raster_endpoint_release_retired") (param $state i32)
+    (local $retired i32) (local $index i32) (local $count i32)
+    (local.set $retired (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterRetiredFonts)))
+    (local.set $count (i32.shr_u (i32.load offset=4 (local.get $retired)) (i32.const 2)))
+    (block $done (loop $fonts
+      (br_if $done (i32.ge_u (local.get $index) (local.get $count)))
+      (drop (call $fontInstanceRelease (i32.load (i32.add (i32.load (local.get $retired)) (i32.shl (local.get $index) (i32.const 2))))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $fonts)))
+    (i32.store offset=4 (local.get $retired) (i32.const 0))
+    (call $remoteRasterKnownFilesPrune))
+
+  ;; The count of the fonts of the connection, and the engine font that the
+  ;; connection numbers $number: a host that keeps glyph atlases by engine
+  ;; font keeps those of these fonts after a restart.
+  (func (export "remote_raster_endpoint_font_count") (param $state i32) (result i32)
+    (i32.shr_u (i32.load offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder))) (i32.const 2)))
+
+  (func (export "remote_raster_endpoint_font") (param $state i32) (param $number i32) (result i32)
+    (call $remoteRasterEngineFont (local.get $state) (local.get $number)))
+
+  ;; Client: a new connection on a new endpoint, as at a seek of a clip
+  ;; (sandom-glint docs/clips.md, "Seeking"). The engine fonts of client
+  ;; $state stay registered as the retired fonts of the new endpoint: a Font
+  ;; message of the new connection with the same file, face and coordinates
+  ;; shares the engine font, and its glyphs, and
+  ;; remote_raster_endpoint_release_retired releases the others once the
+  ;; new connection installed its fonts. $state is destroyed. Returns the new
+  ;; endpoint, which waits for the server's Hello.
+  (func (export "remote_raster_endpoint_restart") (param $state i32) (result i32)
+    (local $next i32) (local $order i32)
+    (call $remoteRasterReleaseRetired (local.get $state))
+    (local.set $next (call $remoteRasterEndpointCreate))
+    (local.set $order (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)))
+    (memory.copy (call $remoteRasterSpanAt (local.get $next) (global.get $remoteRasterRetiredFonts)) (local.get $order) (i32.const 12))
+    (memory.fill (local.get $order) (i32.const 0) (i32.const 12))
+    (i32.store (i32.add (local.get $next) (global.get $remoteRasterCodecsAccepted))
+      (i32.load (i32.add (local.get $state) (global.get $remoteRasterCodecsAccepted))))
+    (call $remoteRasterEndpointDestroy (local.get $state))
+    (local.get $next))
 
   (func $remoteRasterEndpointDestroy (export "remote_raster_endpoint_destroy") (param $state i32)
     (local $slot i32) (local $stream i32)
+    (call $remoteRasterReleaseRetired (local.get $state))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterRetiredFonts))))
+    (if (i32.load (i32.add (local.get $state) (global.get $remoteRasterClient)))
+      (then (call $remoteRasterClientRelease (local.get $state))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterOut))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterPayload))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterCompressed))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterHeader))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterInput))))
-    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterIndex))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterScratch))))
+    (call $remoteRasterIndexRelease (local.get $state))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterPathLedger))))
     (call $remoteRasterVariationControlsFree (local.get $state))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterImageLedger))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterCanvasLedger))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterLastConfiguration))))
     (call $remoteRasterFontFilesReset (local.get $state))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterFileLedger))))
@@ -273,6 +431,11 @@
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorSlotMap))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorPathMap))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterLayerPathMap))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterSvgPathMap))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterStrokePathMap))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterDecodedImageMap))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterBitmapImageMap))))
+    (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterPathOrder))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterScrollMap))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterStopMap))))
     (call $free (i32.load (i32.add (local.get $state) (global.get $remoteRasterGroupMap))))
@@ -308,7 +471,7 @@
   (func $remoteRasterSpan (param $state i32) (param $slot i32) (param $stream i32) (result i32)
     (i32.add (call $remoteRasterSlot (local.get $state) (local.get $slot)) (i32.mul (local.get $stream) (i32.const 12))))
 
-  ;; The span of the format 8 stream $stream in slot $slot.
+  ;; The span of the format 16 stream $stream in slot $slot.
   (func $remoteRasterWireSpan (param $state i32) (param $slot i32) (param $stream i32) (result i32)
     (i32.add (call $remoteRasterSlot (local.get $state) (local.get $slot))
       (i32.add (global.get $remoteRasterSlotWire) (i32.mul (local.get $stream) (i32.const 12)))))
@@ -340,6 +503,45 @@
       (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
       (br $slots)))
     (i32.const -1))
+
+  ;; Slot $slot leaves flight and frees its spans: a slot that a large
+  ;; frame once filled would otherwise hold that frame's bytes for the
+  ;; connection's life, in each of the slots that frames passed through.
+  (func $remoteRasterSlotRelease (param $state i32) (param $slot i32)
+    (i32.store offset=80 (call $remoteRasterSlot (local.get $state) (local.get $slot)) (i32.const 0))
+    (call $remoteRasterSlotSpansRelease (local.get $state) (local.get $slot) (i32.const 0) (i32.const 12)))
+
+  ;; Frees the spans $index to $end - 1 of slot $slot: 0 to 5 are its
+  ;; engine records, 6 to 11 its format 16 records.
+  (func $remoteRasterSlotSpansRelease (param $state i32) (param $slot i32) (param $index i32) (param $end i32)
+    (local $entry i32) (local $span i32)
+    (local.set $entry (call $remoteRasterSlot (local.get $state) (local.get $slot)))
+    (block $done (loop $spans
+      (br_if $done (i32.ge_u (local.get $index) (local.get $end)))
+      (local.set $span (i32.add (local.get $entry)
+        (i32.add (i32.mul (local.get $index) (i32.const 12))
+          (select (i32.const 16) (i32.const 0) (i32.ge_u (local.get $index) (i32.const 6))))))
+      (call $free (i32.load (local.get $span)))
+      (i64.store (local.get $span) (i64.const 0))
+      (i32.store offset=8 (local.get $span) (i32.const 0))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $spans))))
+
+  ;; The capacity of the format 16 spans of slot $slot. A frame in flight
+  ;; keeps these until its Acknowledge; its engine records leave when a
+  ;; later frame is sent.
+  (func $remoteRasterSlotMemory (param $state i32) (param $slot i32) (result i32)
+    (local $entry i32) (local $index i32) (local $bytes i32)
+    (local.set $entry (call $remoteRasterSlot (local.get $state) (local.get $slot)))
+    (local.set $index (i32.const 6))
+    (block $done (loop $spans
+      (br_if $done (i32.ge_u (local.get $index) (i32.const 12)))
+      (local.set $bytes (i32.add (local.get $bytes) (i32.load offset=8 (i32.add (local.get $entry)
+        (i32.add (i32.mul (local.get $index) (i32.const 12))
+          (select (i32.const 16) (i32.const 0) (i32.ge_u (local.get $index) (i32.const 6))))))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $spans)))
+    (local.get $bytes))
 
   (func $remoteRasterRole (param $state i32) (param $role i32) (result i32)
     (i32.load (i32.add (local.get $state) (local.get $role))))
@@ -489,8 +691,11 @@
       (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_DELTA))))
 
   ;; A message that a frame can read: a Configuration, Font, Glyphs, Color
-  ;; glyph, Image, Image release, Path or Variation.
+  ;; glyph, Image, Image release, Path, Variation, Canvas data or Canvas.
   (func $remoteRasterResourceKind (param $kind i32) (result i32)
+    (if (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS)))
+      (then (return (i32.const 1))))
     (i32.or (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONFIGURATION))
           (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT)))
         (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_GLYPHS))
@@ -540,21 +745,25 @@
 
   ;; Messages without a compressed part. Each returns the message length,
   ;; or -1.
-  ;; Hello: the format version and codec bits. A client lists the codecs it
-  ;; can decompress; the server answers with the one it chose.
+  ;; Hello: the formats and the codec bits. This endpoint reads one format,
+  ;; so the list has one format. A client lists the codecs it can
+  ;; decompress; the server answers with the one it chose.
   (func $remoteRasterHello (export "remote_raster_hello") (param $state i32) (param $codecs i32) (result i32)
     (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_HELLO))
-    (if (i32.eqz (i32.and (call $remoteRasterPutU32 (call $remoteRasterHeaderSpan (local.get $state)) (global.get $REMOTE_RASTER_VERSION))
+    (if (i32.eqz (i32.and (i32.and (call $remoteRasterPutByte (call $remoteRasterHeaderSpan (local.get $state)) (i32.const 1))
+          (call $remoteRasterPutU32 (call $remoteRasterHeaderSpan (local.get $state)) (global.get $REMOTE_RASTER_VERSION)))
         (call $remoteRasterPutByte (call $remoteRasterHeaderSpan (local.get $state)) (local.get $codecs))))
       (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterCodecsAccepted)) (local.get $codecs))
     (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
 
-  ;; Server, after the client's Hello: the codec of the connection, zstd
-  ;; before deflate-raw before none. -1 when the client accepts none of them.
-  (func (export "remote_raster_codec_choose") (param $state i32) (result i32)
+  ;; Server, after the client's Hello: the codec of the connection among the
+  ;; codec bits $written that the server compresses, zstd before deflate-raw
+  ;; before none. -1 when the client accepts none of them.
+  (func (export "remote_raster_codec_choose") (param $state i32) (param $written i32) (result i32)
     (local $offered i32) (local $codec i32)
-    (local.set $offered (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1))))
+    (local.set $offered (i32.and (local.get $written)
+      (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1)))))
     (local.set $codec
       (select (global.get $REMOTE_RASTER_CODEC_ZSTD)
         (select (global.get $REMOTE_RASTER_CODEC_DEFLATE_RAW)
@@ -585,27 +794,21 @@
     (param $width i32) (param $height i32) (param $scale f64) (param $mode i32)
     (param $visibleX f64) (param $visibleY f64) (param $visibleWidth f64) (param $visibleHeight f64)
     (param $red f64) (param $green f64) (param $blue f64) (param $alpha f64)
-    (param $lightInk f64) (param $darkInk f64) (result i32)
+    (param $lightInk f64) (param $darkInk f64) (param $pageIndex i32) (param $pageCount i32) (result i32)
     (local $header i32)
     (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_CONFIGURATION))
     (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
-    (if (i32.eqz (i32.and (i32.and (i32.and
-          (call $remoteRasterPutU32 (local.get $header) (local.get $width))
-          (call $remoteRasterPutU32 (local.get $header) (local.get $height)))
-          (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $scale))
-            (call $remoteRasterPutByte (local.get $header) (local.get $mode))))
-        (i32.and (i32.and (i32.and
-          (call $remoteRasterPutF32 (local.get $header) (local.get $visibleX))
-          (call $remoteRasterPutF32 (local.get $header) (local.get $visibleY)))
-          (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $visibleWidth))
-            (call $remoteRasterPutF32 (local.get $header) (local.get $visibleHeight))))
-          (i32.and (i32.and
-            (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $red))
-              (call $remoteRasterPutF32 (local.get $header) (local.get $green)))
-            (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $blue))
-              (call $remoteRasterPutF32 (local.get $header) (local.get $alpha))))
-            (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $lightInk))
-              (call $remoteRasterPutF32 (local.get $header) (local.get $darkInk)))))))
+    (if (i32.eqz (i32.and (i32.and
+        (i32.and (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $width)) (call $remoteRasterPutU32 (local.get $header) (local.get $height)))
+          (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $scale)) (call $remoteRasterPutByte (local.get $header) (local.get $mode))))
+        (i32.and
+          (i32.and (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $visibleX)) (call $remoteRasterPutF32 (local.get $header) (local.get $visibleY)))
+            (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $visibleWidth)) (call $remoteRasterPutF32 (local.get $header) (local.get $visibleHeight))))
+          (i32.and
+            (i32.and (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $red)) (call $remoteRasterPutF32 (local.get $header) (local.get $green)))
+              (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $blue)) (call $remoteRasterPutF32 (local.get $header) (local.get $alpha))))
+            (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $lightInk)) (call $remoteRasterPutF32 (local.get $header) (local.get $darkInk))))))
+        (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $pageIndex)) (call $remoteRasterPutU32 (local.get $header) (local.get $pageCount)))))
       (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     ;; The same configuration as the last one sent writes no message; a new
     ;; one needs a keyframe.
@@ -639,8 +842,9 @@
       (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
 
-  ;; Image release (5) of engine image index $image: its index in the
-  ;; space of its kind, and its kind.
+  ;; Image release (5) of the connection's image index $image in engine
+  ;; form (the base of its kind plus its index, as the ledger keeps it):
+  ;; its index in the space of its kind, and its kind.
   (func $remoteRasterImageRelease (param $state i32) (param $image i32) (result i32)
     (local $kind i32) (local $header i32)
     (local.set $kind (select (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP) (global.get $REMOTE_RASTER_IMAGE_DECODED)
@@ -668,18 +872,161 @@
     (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_TAKE_CONTROL))
     (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
 
-  ;; Server: the client's role ($REMOTE_RASTER_ROLE_VIEWER or _CONTROLLER)
-  ;; and the number of clients of the document.
-  (func (export "remote_raster_role") (param $state i32) (param $role i32) (param $clients i32) (result i32)
+  ;; Server: the client's Session state: whether it is the controller (0 or
+  ;; 1), the number of clients of the document, its grants (bits 0 to 31,
+  ;; then bits 32 to 63), and the viewport of its render target in CSS px
+  ;; (0 and 0 before the target has one).
+  (func (export "remote_raster_session_state") (param $state i32) (param $controller i32) (param $clients i32)
+    (param $grantsLow i32) (param $grantsHigh i32) (param $width f64) (param $height f64) (result i32)
     (local $header i32)
-    (if (i32.gt_u (local.get $role) (global.get $REMOTE_RASTER_ROLE_CONTROLLER))
-      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $role)))))
-    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_ROLE))
+    (if (i32.gt_u (local.get $controller) (i32.const 1))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $controller)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_SESSION_STATE))
     (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
-    (if (i32.eqz (i32.and (call $remoteRasterPutByte (local.get $header) (local.get $role))
-        (call $remoteRasterPutU32 (local.get $header) (local.get $clients))))
+    (if (i32.eqz (i32.and (i32.and (call $remoteRasterPutByte (local.get $header) (local.get $controller))
+          (call $remoteRasterPutU32 (local.get $header) (local.get $clients)))
+        (i32.and (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $grantsLow))
+            (call $remoteRasterPutU32 (local.get $header) (local.get $grantsHigh)))
+          (i32.and (call $remoteRasterPutF32 (local.get $header) (local.get $width))
+            (call $remoteRasterPutF32 (local.get $header) (local.get $height))))))
       (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Server: the client lacks grant bit $grant for a message that it sent.
+  (func (export "remote_raster_refused") (param $state i32) (param $grant i32) (result i32)
+    (if (i32.gt_u (local.get $grant) (i32.const 63))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $grant)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_REFUSED))
+    (if (i32.eqz (call $remoteRasterPutByte (call $remoteRasterHeaderSpan (local.get $state)) (local.get $grant)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Client: asks the controller for control.
+  (func (export "remote_raster_request_control") (param $state i32) (result i32)
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_REQUEST_CONTROL))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Server: asks this client, the controller, to answer request $request.
+  (func (export "remote_raster_control_request") (param $state i32) (param $request i32) (result i32)
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_CONTROL_REQUEST))
+    (if (i32.eqz (call $remoteRasterPutU32 (call $remoteRasterHeaderSpan (local.get $state)) (local.get $request)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Client: the controller's answer to request $request: $accept 1 gives
+  ;; control, 0 declines.
+  (func (export "remote_raster_control_answer") (param $state i32) (param $request i32) (param $accept i32) (result i32)
+    (local $header i32)
+    (if (i32.gt_u (local.get $accept) (i32.const 1))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $accept)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_CONTROL_ANSWER))
+    (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
+    (if (i32.eqz (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $request))
+        (call $remoteRasterPutByte (local.get $header) (local.get $accept))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Client: its user shares a folder named by the $length bytes at $name
+  ;; (UTF-8, 1 to 255 bytes); $writable 1 lets the server write it.
+  (func (export "remote_raster_folder_shared") (param $state i32) (param $writable i32) (param $name i32) (param $length i32)
+    (result i32)
+    (if (i32.gt_u (local.get $writable) (i32.const 1))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $writable)))))
+    (if (i32.or (i32.eqz (local.get $length)) (i32.gt_u (local.get $length) (global.get $REMOTE_RASTER_FOLDER_NAME_LIMIT)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 1) (local.get $length)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_FOLDER_SHARED))
+    (if (i32.eqz (call $remoteRasterPutByte (call $remoteRasterHeaderSpan (local.get $state)) (local.get $writable)))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (local.get $name) (local.get $length)))
+
+  ;; Client: its user stops sharing the folder.
+  (func (export "remote_raster_folder_closed") (param $state i32) (result i32)
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_FOLDER_CLOSED))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Server: Folder request $request of $operation at the offset
+  ;; $offsetLow + $offsetHigh << 32 for $length bytes. The $tail bytes at
+  ;; $tailPointer are the path ($pathLength bytes), then the data.
+  (func (export "remote_raster_folder_request") (param $state i32) (param $request i32) (param $operation i32)
+    (param $offsetLow i32) (param $offsetHigh i32) (param $length i32) (param $pathLength i32)
+    (param $tailPointer i32) (param $tail i32) (result i32)
+    (local $header i32)
+    (if (i32.eqz (call $remoteRasterFolderRequestValid (local.get $state) (local.get $operation) (local.get $length)
+          (local.get $pathLength) (local.get $tail)))
+      (then (return (i32.const -1))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_FOLDER_REQUEST))
+    (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
+    (if (i32.eqz (i32.and (i32.and (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $request))
+            (call $remoteRasterPutByte (local.get $header) (local.get $operation)))
+          (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $offsetLow))
+            (call $remoteRasterPutU32 (local.get $header) (local.get $offsetHigh))))
+        (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $length))
+          (call $remoteRasterPutU32 (local.get $header) (local.get $pathLength)))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (local.get $tailPointer) (local.get $tail)))
+
+  ;; Client: the answer $status to Folder request $request, with the $tail
+  ;; bytes at $tailPointer as its data.
+  (func (export "remote_raster_folder_answer") (param $state i32) (param $request i32) (param $status i32)
+    (param $tailPointer i32) (param $tail i32) (result i32)
+    (local $header i32)
+    (if (i32.gt_u (local.get $status) (global.get $REMOTE_RASTER_FOLDER_LAST_STATUS))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 1) (local.get $status)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_FOLDER_ANSWER))
+    (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
+    (if (i32.eqz (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $request))
+        (call $remoteRasterPutByte (local.get $header) (local.get $status))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (local.get $tailPointer) (local.get $tail)))
+
+  ;; Whether a Folder request of $operation with $length, a path of
+  ;; $pathLength bytes and $tail bytes of path and data keeps the rules of
+  ;; "Shared folders"; error 19 otherwise, whose offset is the field: 1
+  ;; the operation, 4 the length, 5 the path length, 6 the data.
+  (func $remoteRasterFolderRequestValid (param $state i32) (param $operation i32) (param $length i32)
+    (param $pathLength i32) (param $tail i32) (result i32)
+    (if (i32.gt_u (local.get $operation) (global.get $REMOTE_RASTER_FOLDER_LAST_OPERATION))
+      (then (return (i32.eqz (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 1) (local.get $operation))))))
+    (if (i32.and (i32.eq (local.get $operation) (global.get $REMOTE_RASTER_FOLDER_OPERATION_READ))
+          (i32.gt_u (local.get $length) (global.get $REMOTE_RASTER_FOLDER_DATA_LIMIT)))
+      (then (return (i32.eqz (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 4) (local.get $length))))))
+    (if (i32.gt_u (local.get $pathLength) (local.get $tail))
+      (then (return (i32.eqz (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 5) (local.get $pathLength))))))
+    (if (i32.and (i32.eq (local.get $operation) (global.get $REMOTE_RASTER_FOLDER_OPERATION_WRITE))
+          (i32.gt_u (i32.sub (local.get $tail) (local.get $pathLength)) (global.get $REMOTE_RASTER_FOLDER_DATA_LIMIT)))
+      (then (return (i32.eqz (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 6)
+        (i32.sub (local.get $tail) (local.get $pathLength)))))))
+    (i32.const 1))
+
+  ;; Checks a Folder shared, Folder request or Folder answer whose fixed
+  ;; fields took $read bytes of the $bodyLength at $body (-1: they failed).
+  ;; Answers $read, or -1 after error 19.
+  (func $remoteRasterReadFolder (param $state i32) (param $kind i32) (param $body i32) (param $bodyLength i32) (param $read i32)
+    (result i32)
+    (local $tail i32)
+    (if (i32.lt_s (local.get $read) (i32.const 0)) (then (return (i32.const -1))))
+    (local.set $tail (i32.sub (local.get $bodyLength) (local.get $read)))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_SHARED))
+      (then
+        (if (f64.gt (call $remoteRasterFieldValue (local.get $state) (i32.const 0)) (f64.const 1))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0)
+            (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 0)))))))
+        (if (i32.or (i32.eqz (local.get $tail)) (i32.gt_u (local.get $tail) (global.get $REMOTE_RASTER_FOLDER_NAME_LIMIT)))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 1) (local.get $tail)))))
+        (return (local.get $read))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_ANSWER))
+      (then
+        (if (f64.gt (call $remoteRasterFieldValue (local.get $state) (i32.const 1)) (f64.convert_i32_u (global.get $REMOTE_RASTER_FOLDER_LAST_STATUS)))
+          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 1)
+            (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1)))))))
+        (return (local.get $read))))
+    (if (i32.eqz (call $remoteRasterFolderRequestValid (local.get $state)
+          (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1)))
+          (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 4)))
+          (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 5)))
+          (local.get $tail)))
+      (then (return (i32.const -1))))
+    (local.get $read))
 
   ;; Whether engine fonts $a and $b hold the same file bytes. Instances of
   ;; one variable font (weights of Inter) share one file.
@@ -731,8 +1078,9 @@
       (local.get $value)))
 
   ;; Font (3): the registration of the engine font that the connection
-  ;; numbers $index: its face, its file source, its file length, then the
-  ;; normalized coordinate of each non-text axis of the face (every fvar
+  ;; numbers $index: its face, its file source, its file length, the file
+  ;; identity (the SHA-256 of the whole file, or zero for a file source),
+  ;; then the normalized coordinate of each non-text axis of the face (every fvar
   ;; axis but 'wght' and 'opsz', in fvar order): 'wdth' at the registered
   ;; width (0, none: the default), 'slnt' at the registered slant, and
   ;; every other axis at its default, which is all the engine keeps. The
@@ -742,6 +1090,7 @@
   ;; file source. Returns the payload length, or -1.
   (func $remoteRasterFont (param $state i32) (param $index i32) (result i32)
     (local $font i32) (local $entry i32) (local $variation i32) (local $header i32) (local $source i32) (local $record i32)
+    (local $digest i32) (local $digestWritten i32)
     (local $axes i32) (local $axisCount i32) (local $axis i32) (local $tag i32) (local $count i32) (local $coordinate i32)
     (local $width f32)
     (local.set $font (call $remoteRasterEngineFont (local.get $state) (local.get $index)))
@@ -774,13 +1123,23 @@
           ;; The file source: an earlier font's number, or 0xFFFFFFFF when
           ;; the payload carries the file's skeleton.
           (call $remoteRasterPutU32 (local.get $header) (local.get $source)))
-        (i32.and
-          ;; The file length: 0 when the file is the source's.
-          (call $remoteRasterPutU32 (local.get $header)
-            (select (i32.const 0) (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH)))
-              (i32.ge_s (local.get $source) (i32.const 0))))
-          (call $remoteRasterPutU16 (local.get $header) (local.get $count)))))
+        ;; The file length: 0 when the file is the source's.
+        (call $remoteRasterPutU32 (local.get $header)
+          (select (i32.const 0) (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH)))
+            (i32.ge_s (local.get $source) (i32.const 0))))))
       (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    ;; The file identity, after the file length: the SHA-256 of the whole
+    ;; file, or 32 zero bytes when the file is the source's.
+    (local.set $digest (call $tryAllocate (i32.const 32)))
+    (if (i32.eqz (local.get $digest)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (memory.fill (local.get $digest) (i32.const 0) (i32.const 32))
+    (if (i32.lt_s (local.get $source) (i32.const 0))
+      (then (call $remoteRasterSha256 (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES)))
+        (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH))) (local.get $digest))))
+    (local.set $digestWritten (i32.and (call $remoteRasterPutBytes (local.get $header) (local.get $digest) (i32.const 32))
+      (call $remoteRasterPutU16 (local.get $header) (local.get $count))))
+    (call $free (local.get $digest))
+    (if (i32.eqz (local.get $digestWritten)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (local.set $width (f32.load (i32.add (local.get $variation) (global.get $renderer_engine_FONT_VARIATION_OFFSET_WIDTH))))
     (local.set $axis (i32.const 0))
     (block $written (loop $writeAxes
@@ -829,11 +1188,13 @@
   ;; ---------------------------------------------------------------------
   ;; Font numbers of the connection: every endpoint numbers the fonts of
   ;; its connection in the order in which its frames first use them, sends
-  ;; only those, and writes those numbers in the format 8 streams. The
+  ;; only those, and writes those numbers in the format 16 streams. The
   ;; messages of a frame then do not depend on the fonts that the engine
   ;; registered before. A font is used by a text command
   ;; (CMD_TEXT_OFFSET_FONT) and a glyph request of kind 0
-  ;; (GLYPH_REQUEST_FONT). Variation keys take numbers from 1 the same way.
+  ;; (GLYPH_REQUEST_FONT). Variation keys take numbers from 1 the same way,
+  ;; and a server numbers the SVG paths, the text stroke paths and the
+  ;; images of each kind from 0 the same way ($remoteRasterNumberFrame).
 
   ;; The number of $value in the order span at state field $field, added
   ;; to the order when it is new. -1 when the order cannot grow.
@@ -882,9 +1243,10 @@
     (local.get $number))
 
   ;; ---------------------------------------------------------------------
-  ;; Index kinds of format 8. Each image index and each path index has a
+  ;; Index kinds of format 16. Each image index and each path index has a
   ;; kind, and each kind has its own index space from 0. The engine keeps
-  ;; one index for each, from the engine base of its kind.
+  ;; one index for each, from the engine base of its kind; a server writes
+  ;; the connection's number of each engine slot in its place.
   ;; Image kinds: the entry kinds of an Image message
   ;; ($REMOTE_RASTER_IMAGE_DECODED, $REMOTE_RASTER_IMAGE_GLYPH_BITMAP).
   ;; Path kinds:
@@ -898,7 +1260,7 @@
       (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))))
 
   ;; The size of the index space of image kind $kind: 0 for a kind that
-  ;; format 8 does not have.
+  ;; format 16 does not have.
   (func $remoteRasterImageSpace (param $kind i32) (result i32)
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_DECODED))
       (then (return (global.get $renderer_engine_COLOR_GLYPH_IMAGE_INDEX_BASE))))
@@ -907,7 +1269,7 @@
     (i32.const 0))
 
   ;; The path kind of engine path index $index, or -1 for an index that
-  ;; format 8 does not carry (a device coverage index).
+  ;; format 16 does not carry (a device coverage index).
   (func $remoteRasterPathKind (param $index i32) (result i32)
     (if (i32.ge_u (local.get $index) (global.get $renderer_engine_DEVICE_COVERAGE_PATH_INDEX_BASE))
       (then (return (i32.const -1))))
@@ -926,7 +1288,7 @@
     (i32.const 0))
 
   ;; The size of the index space of path kind $kind: 0 for a kind that
-  ;; format 8 does not have.
+  ;; format 16 does not have.
   (func $remoteRasterPathSpace (param $kind i32) (result i32)
     (if (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_SVG))
       (then (return (global.get $renderer_engine_COLOR_GLYPH_PATH_INDEX_BASE))))
@@ -936,30 +1298,99 @@
       (then (return (global.get $renderer_engine_TEXT_STROKE_PATH_CAPACITY))))
     (i32.const 0))
 
-  ;; Server: the format 8 index of engine path index $path in the space of
-  ;; its kind. A color glyph layer path takes the connection number that
-  ;; its first Path message gave it ($assign 1 gives the next number to a
-  ;; layer path without one). -1 with error 13 for a layer path without a
-  ;; number or a device coverage index, or with an allocation error.
+  ;; The state field of the slot map of path kind $kind; the count of its
+  ;; numbers follows the map.
+  (func $remoteRasterPathMap (param $kind i32) (result i32)
+    (if (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_COLOR_GLYPH_LAYER))
+      (then (return (global.get $remoteRasterLayerPathMap))))
+    (if (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_TEXT_STROKE))
+      (then (return (global.get $remoteRasterStrokePathMap))))
+    (global.get $remoteRasterSvgPathMap))
+
+  ;; Server: the format 16 index of engine path index $path in the space of
+  ;; its kind, the connection's number of its engine slot. The numbering of
+  ;; each frame ($remoteRasterNumberFrame) numbers the SVG paths and the
+  ;; text stroke paths; a color glyph layer path takes its number at its
+  ;; first Path message. $assign 1 gives the next number to a path without
+  ;; one. -1 with error 13 for a path without a number or a device coverage
+  ;; index, or with an allocation error.
   (func $remoteRasterPathWireIndex (param $state i32) (param $path i32) (param $assign i32) (result i32)
-    (local $kind i32) (local $slot i32) (local $number i32)
+    (local $kind i32) (local $slot i32) (local $number i32) (local $map i32)
     (local.set $kind (call $remoteRasterPathKind (local.get $path)))
     (if (i32.lt_s (local.get $kind) (i32.const 0))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_PATH) (i32.const 0) (local.get $path)))))
-    (if (i32.ne (local.get $kind) (global.get $GLINT_PATH_KIND_COLOR_GLYPH_LAYER))
-      (then (return (i32.sub (local.get $path) (call $remoteRasterPathBase (local.get $kind))))))
-    (local.set $slot (i32.sub (local.get $path) (global.get $renderer_engine_COLOR_GLYPH_PATH_INDEX_BASE)))
-    (local.set $number (call $remoteRasterSlotNumber (local.get $state) (global.get $remoteRasterLayerPathMap) (local.get $slot)))
+    (local.set $map (call $remoteRasterPathMap (local.get $kind)))
+    (local.set $slot (i32.sub (local.get $path) (call $remoteRasterPathBase (local.get $kind))))
+    (local.set $number (call $remoteRasterSlotNumber (local.get $state) (local.get $map) (local.get $slot)))
     (if (i32.ge_s (local.get $number) (i32.const 0)) (then (return (local.get $number))))
     (if (i32.eqz (local.get $assign))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_PATH) (i32.const 0) (local.get $path)))))
-    (call $remoteRasterSlotAssign (local.get $state) (global.get $remoteRasterLayerPathMap)
-      (global.get $remoteRasterLayerPathCount) (local.get $slot)))
+    (call $remoteRasterSlotAssign (local.get $state) (local.get $map) (i32.add (local.get $map) (i32.const 12)) (local.get $slot)))
 
-  ;; Numbers the fonts and the variation keys of the pending engine frame:
-  ;; its text commands, then its glyph requests. Returns 1, or -1.
+  ;; Server: numbers engine path index $path when it is an SVG path or a
+  ;; text stroke path without a number. Returns 1, or -1.
+  (func $remoteRasterNumberPath (param $state i32) (param $path i32) (result i32)
+    (local $kind i32)
+    (local.set $kind (call $remoteRasterPathKind (local.get $path)))
+    (if (i32.or (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_SVG))
+          (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_TEXT_STROKE)))
+      (then (if (i32.lt_s (call $remoteRasterPathWireIndex (local.get $state) (local.get $path) (i32.const 1)) (i32.const 0))
+        (then (return (i32.const -1))))))
+    (i32.const 1))
+
+  ;; Server: the image index of engine image index $image of image kind
+  ;; $kind in the space of its kind, the connection's number of its engine
+  ;; slot; an image without a number takes the next one. Every writer of
+  ;; an image index of kind 0 or 1 (an image command, an Image or Image
+  ;; release message, a message that names an image) calls it; only the
+  ;; color picker planes keep their fixed indices. -1 with error 23 for an
+  ;; index outside the space of its kind or a decoded image number that
+  ;; reaches the color picker planes ($GLINT_PLANE_IMAGE_BASE), or with an
+  ;; allocation error.
+  (func $remoteRasterImageWireIndex (param $state i32) (param $image i32) (param $kind i32) (result i32)
+    (local $slot i32) (local $map i32) (local $number i32)
+    (local.set $slot (i32.sub (local.get $image) (call $remoteRasterImageBase (local.get $kind))))
+    (if (i32.ge_u (local.get $slot) (call $remoteRasterImageSpace (local.get $kind)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RESOURCE_INDEX) (local.get $kind) (local.get $image)))))
+    (local.set $map (select (global.get $remoteRasterBitmapImageMap) (global.get $remoteRasterDecodedImageMap)
+      (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))))
+    (local.set $number (call $remoteRasterSlotNumber (local.get $state) (local.get $map) (local.get $slot)))
+    (if (i32.lt_s (local.get $number) (i32.const 0))
+      (then
+        (local.set $number (call $remoteRasterSlotAssign (local.get $state) (local.get $map) (i32.add (local.get $map) (i32.const 12))
+          (local.get $slot)))
+        (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const -1))))))
+    (if (i32.and (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_DECODED))
+          (i32.ge_u (local.get $number) (global.get $GLINT_PLANE_IMAGE_BASE)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RESOURCE_INDEX) (local.get $kind) (local.get $image)))))
+    (local.get $number))
+
+  ;; Server: numbers the image that the engine image command at $command
+  ;; draws: not a color glyph cache slot, and an index in the space of its
+  ;; kind (else the encoder names the command's error). Returns 1, or -1.
+  (func $remoteRasterNumberImageCommand (param $state i32) (param $command i32) (result i32)
+    (local $kind i32) (local $image i32)
+    (if (i32.ge_s (call $rrcCommandSlot (local.get $command)) (i32.const 0)) (then (return (i32.const 1))))
+    (local.set $kind (select (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP) (global.get $REMOTE_RASTER_IMAGE_DECODED)
+      (i32.ne (i32.and (i32.load8_u offset=1 (local.get $command)) (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP)) (i32.const 0))))
+    (local.set $image (i32.load16_u offset=2 (local.get $command)))
+    (if (i32.ge_u (i32.sub (local.get $image) (call $remoteRasterImageBase (local.get $kind))) (call $remoteRasterImageSpace (local.get $kind)))
+      (then (return (i32.const 1))))
+    (if (i32.lt_s (call $remoteRasterImageWireIndex (local.get $state) (local.get $image) (local.get $kind)) (i32.const 0))
+      (then (return (i32.const -1))))
+    (i32.const 1))
+
+  ;; Numbers the resources of the pending engine frame in the order of
+  ;; their first use: the fonts and the variation keys of its text
+  ;; commands, the SVG and text stroke paths of its SVG path commands and
+  ;; path-mask clip entries and the images of its image commands, in
+  ;; stream order; then the fonts and keys of its glyph rows and the paths
+  ;; of its path rows. A number stays with its engine slot for the rest of
+  ;; the connection, so the numbers do not depend on the slots the engine
+  ;; gave. The pass is idempotent. Returns 1, or -1.
   (func $remoteRasterNumberFrame (param $state i32) (result i32)
     (local $slot i32) (local $span i32) (local $at i32) (local $end i32) (local $size i32) (local $key i32)
+    (local $opcode i32) (local $entry i32) (local $count i32) (local $index i32)
     (local.set $slot (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)))
     (local.set $span (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
     (local.set $at (i32.load (local.get $span)))
@@ -970,7 +1401,8 @@
       (if (i32.eqz (local.get $size))
         (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND)
           (i32.sub (local.get $at) (i32.load (local.get $span))) (i32.load8_u (local.get $at))))))
-      (if (i32.eq (i32.load8_u (local.get $at)) (global.get $renderer_engine_CMD_TEXT))
+      (local.set $opcode (i32.load8_u (local.get $at)))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_TEXT))
         (then
           (if (i32.lt_s (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterFontOrder)
                 (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT)))) (i32.const 0))
@@ -982,6 +1414,34 @@
             (then (if (i32.lt_s (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterVariationOrder) (local.get $key))
                   (i32.const 0))
               (then (return (i32.const -1))))))))
+      ;; An SVG path command (9): its path.
+      (if (i32.eq (local.get $opcode) (i32.const 9))
+        (then (if (i32.lt_s (call $remoteRasterNumberPath (local.get $state) (i32.load16_u offset=2 (local.get $at))) (i32.const 0))
+          (then (return (i32.const -1))))))
+      ;; An image command (3): its image.
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_IMAGE))
+        (then (if (i32.lt_s (call $remoteRasterNumberImageCommand (local.get $state) (local.get $at)) (i32.const 0))
+          (then (return (i32.const -1))))))
+      ;; The clip entries of a push clip (5), 80 bytes each from byte 4, and
+      ;; the one clip entry of a command 10 after its entries of 84 bytes:
+      ;; the path of each entry with PATH_MASK (u32 at entry byte 20).
+      (if (i32.or (i32.eq (local.get $opcode) (i32.const 5)) (i32.eq (local.get $opcode) (i32.const 10)))
+        (then
+          (local.set $count (i32.load16_u offset=2 (local.get $at)))
+          (local.set $index (i32.const 0))
+          (if (i32.eq (local.get $opcode) (i32.const 10))
+            (then
+              (local.set $entry (i32.add (local.get $at) (i32.add (i32.const 8) (i32.mul (local.get $count) (i32.const 84)))))
+              (local.set $count (i32.const 1))))
+          (block $entriesDone (loop $entries
+            (br_if $entriesDone (i32.ge_u (local.get $index) (local.get $count)))
+            (if (i32.eq (local.get $opcode) (i32.const 5))
+              (then (local.set $entry (i32.add (local.get $at) (i32.add (i32.const 4) (i32.mul (local.get $index) (i32.const 80)))))))
+            (if (i32.and (i32.load8_u (local.get $entry)) (global.get $renderer_engine_CLIP_ENTRY_FLAG_PATH_MASK))
+              (then (if (i32.lt_s (call $remoteRasterNumberPath (local.get $state) (i32.load offset=20 align=1 (local.get $entry))) (i32.const 0))
+                (then (return (i32.const -1))))))
+            (local.set $index (i32.add (local.get $index) (i32.const 1)))
+            (br $entries)))))
       (local.set $at (i32.add (local.get $at) (local.get $size)))
       (br $commands)))
     (local.set $span (call $remoteRasterSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
@@ -999,7 +1459,11 @@
           (if (local.get $key)
             (then (if (i32.lt_s (call $remoteRasterConnectionNumber (local.get $state) (global.get $remoteRasterVariationOrder) (local.get $key))
                   (i32.const 0))
-              (then (return (i32.const -1))))))))
+              (then (return (i32.const -1)))))))
+        (else
+          (if (i32.lt_s (call $remoteRasterNumberPath (local.get $state)
+                (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX)))) (i32.const 0))
+            (then (return (i32.const -1))))))
       (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
       (br $requests)))
     (i32.const 1))
@@ -1009,7 +1473,7 @@
   ;; the connection numbers its fonts and keys, the runs follow those
   ;; numbers, so that the rows are in one total order (font, variation key,
   ;; weight, optical size, font size, glyph). The path rows after them
-  ;; stay. The index span holds the run list, then a copy of the rows.
+  ;; stay. The scratch span holds the run list, then a copy of the rows.
   ;; Returns 1, or -1.
   (func $remoteRasterSortRequestRuns (param $state i32) (param $rows i32) (param $end i32) (result i32)
     (local $at i32) (local $key i32) (local $runs i32) (local $runCount i32)
@@ -1026,7 +1490,7 @@
     (local.set $glyphBytes (i32.sub (local.get $at) (local.get $rows)))
     (if (i32.eqz (local.get $glyphBytes)) (then (return (i32.const 1))))
     ;; Room for one run (key, start, bytes) per row and the row copy.
-    (local.set $scratch (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterIndex)))
+    (local.set $scratch (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterScratch)))
     (i32.store offset=4 (local.get $scratch) (i32.const 0))
     (local.set $runs (call $remoteRasterAppend (local.get $scratch)
       (i32.add (local.get $glyphBytes) (i32.mul (i32.div_u (local.get $glyphBytes) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)) (i32.const 12)))))
@@ -1085,7 +1549,7 @@
     (i32.const 1))
 
   ;; Checks the enumerations of an image encoding against the tables of
-  ;; format 8: channel layout 0 to 3, sample type 0 to 3, alpha mode 0 to
+  ;; format 16: channel layout 0 to 3, sample type 0 to 3, alpha mode 0 to
   ;; 2, transfer function 0 to 6 (no ICC profile), primaries 0 to 6.
   ;; $at is the byte offset of the channel layout in the Image body.
   ;; Returns 1, or -1 with error 22 that names the field's offset and
@@ -1109,10 +1573,33 @@
     (i32.const 1))
 
   ;; Image (4) of engine image index $image: the host writes $pixels bytes
-  ;; at the returned address. The message names the image by its index in
-  ;; the space of its entry kind; an engine index outside that space is
+  ;; at the returned address. The message names the image by the
+  ;; connection's index in the space of its entry kind
+  ;; ($remoteRasterImageWireIndex); an engine index outside that space is
   ;; error 23.
-  (func $remoteRasterImageWrite (export "remote_raster_image") (param $state i32)
+  (func (export "remote_raster_image") (param $state i32)
+    (param $image i32) (param $entryKind i32) (param $opaque i32)
+    (param $box0 f64) (param $box1 f64) (param $box2 f64) (param $box3 f64) (param $box4 f64)
+    (param $width i32) (param $height i32) (param $rowStride i32)
+    (param $layout i32) (param $sample i32) (param $bits i32) (param $alphaMode i32) (param $transfer i32) (param $primaries i32)
+    (param $gamma f64) (param $white f64) (param $toneMapping i32) (param $pixels i32) (result i32)
+    (local $number i32)
+    (if (i32.gt_u (local.get $entryKind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))
+      (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0) (local.get $entryKind)))
+        (return (i32.const 0))))
+    (local.set $number (call $remoteRasterImageWireIndex (local.get $state) (local.get $image) (local.get $entryKind)))
+    (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const 0))))
+    (call $remoteRasterImageWrite (local.get $state)
+      (i32.add (call $remoteRasterImageBase (local.get $entryKind)) (local.get $number)) (local.get $entryKind) (local.get $opaque)
+      (local.get $box0) (local.get $box1) (local.get $box2) (local.get $box3) (local.get $box4)
+      (local.get $width) (local.get $height) (local.get $rowStride)
+      (local.get $layout) (local.get $sample) (local.get $bits) (local.get $alphaMode) (local.get $transfer) (local.get $primaries)
+      (local.get $gamma) (local.get $white) (local.get $toneMapping) (local.get $pixels)))
+
+  ;; Image (4) of the connection's image index $image in engine form (the
+  ;; base of its kind plus its index: a numbered image, or a color picker
+  ;; plane). Returns the address of the pixels, or 0.
+  (func $remoteRasterImageWrite (param $state i32)
     (param $image i32) (param $entryKind i32) (param $opaque i32)
     (param $box0 f64) (param $box1 f64) (param $box2 f64) (param $box3 f64) (param $box4 f64)
     (param $width i32) (param $height i32) (param $rowStride i32)
@@ -1164,12 +1651,12 @@
       (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $pixels)))))
     (local.get $at))
 
-  ;; The size of the path record of format 8.
+  ;; The size of the path record of format 16.
   (global $GLINT_PATH_RECORD_SIZE i32 (i32.const 40))
   ;; Path (6): the definition of engine path index $path, named by its
   ;; index in the space of its path kind and its kind (a color glyph layer
   ;; path takes its connection number here, at its first Path message), in
-  ;; the path record of format 8 with the bounds of its path ($svgPathBounds,
+  ;; the path record of format 16 with the bounds of its path ($svgPathBounds,
   ;; at which an atlas entry of the path is placed), then the path text and
   ;; the dash floats. Returns the payload length, or -1.
   (func $remoteRasterPath (param $state i32) (param $path i32) (result i32)
@@ -1260,7 +1747,7 @@
       (f32.load offset=36 align=1 (local.get $at)) (f32.demote_f64 (global.get $svgPathBoundsMaximumY))))
 
   ;; Client: rewrites the payload of the received Path message from the
-  ;; path record of format 8 into the engine's definition record of its
+  ;; path record of format 16 into the engine's definition record of its
   ;; engine path index (remote_raster_resource_index) with its path text
   ;; and its dash floats after it; the record's pointer fields hold
   ;; offsets from the record's start. Returns 1, or -1 with error 3 for a
@@ -1283,10 +1770,10 @@
         (i32.wrap_i64 (local.get $expected)) (local.get $length)))))
     (if (i32.lt_s (call $remoteRasterPathBoundsCheck (local.get $state) (local.get $at) (local.get $textLength)) (i32.const 0))
       (then (return (i32.const -1))))
-    ;; The engine record in the index span, then back into the payload.
+    ;; The engine record in the scratch span, then back into the payload.
     (local.set $bytes (i32.add (i32.add (global.get $SvgPathDefinition_SIZE) (local.get $textLength))
       (i32.shl (local.get $dashCount) (i32.const 2))))
-    (local.set $scratch (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterIndex)))
+    (local.set $scratch (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterScratch)))
     (local.set $record (call $remoteRasterZeroSpan (local.get $scratch) (local.get $bytes)))
     (if (i32.eqz (local.get $record)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (i32.store (i32.add (local.get $record) (global.get $SvgPathDefinition_index))
@@ -1352,6 +1839,7 @@
         (local.set $flags (i32.or (local.get $flags) (i32.const 4)))))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightCount)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory)) (i32.const 0))
     (local.set $flags (i32.or (i32.and (local.get $flags) (i32.const 4)) (i32.const 8)))
     ;; The new client has no resource.
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFontsSent)) (i32.const 0))
@@ -1359,6 +1847,7 @@
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterResourcesSent)) (i32.const 0))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterPathLedger)) (i32.const 0))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterImageLedger)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterCanvasLedger)) (i32.const 0))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterLastConfiguration)) (i32.const 0))
     (call $remoteRasterFontFilesReset (local.get $state))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterColorSlotMap)) (i32.const 0))
@@ -1367,12 +1856,23 @@
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorPathCount)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterLayerPathCount)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterSvgPathMap)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterStrokePathMap)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterDecodedImageMap)) (i32.const 0))
+    (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterBitmapImageMap)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterSvgPathCount)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterStrokePathCount)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterDecodedImageCount)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterBitmapImageCount)) (i32.const 0))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)) (i32.const 0))
     (i32.store offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterVariationOrder)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterCodec)) (i32.const 0))
     ;; A new client's first frame is sequence 1, so that two connections
     ;; to an unchanged document receive equal messages (two equal stills).
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterNextSequence)) (i32.const 1))
+    ;; The new connection numbers its frames from 1 again: the index names
+    ;; no base of it.
+    (call $remoteRasterIndexForgetBases (local.get $state))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFlags)) (local.get $flags))
     (i32.ne (i32.and (local.get $flags) (i32.const 4)) (i32.const 0)))
 
@@ -1386,14 +1886,15 @@
     (local $round i32)
     (local.set $round (i32.add (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound))) (i32.const 1)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRound)) (local.get $round))
-    (i32.store (i32.add (local.get $state) (global.get $remoteRasterRowCursor)) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+    ;; -1: the first remote_raster_next_path of the round orders the rows.
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterRowCursor)) (i32.const -1))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFileCursor)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorCursor)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneCursor)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterPlaneOrdinal)) (i32.const 0)))
 
-  ;; Numbers the fonts and the variation keys of the pending frame once a
-  ;; round. Returns 1, or -1.
+  ;; Numbers the resources of the pending frame once a round
+  ;; ($remoteRasterNumberFrame). Returns 1, or -1.
   (func $remoteRasterNumberRound (param $state i32) (result i32)
     (local $round i32)
     (local.set $round (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound))))
@@ -1445,6 +1946,7 @@
     (local.set $index (i32.load (i32.add (local.get $state) (global.get $remoteRasterFontsSent))))
     (if (i32.ge_u (local.get $index) (local.get $count)) (then (return (i32.const -1))))
     (if (i32.lt_s (call $remoteRasterFont (local.get $state) (local.get $index)) (i32.const 0)) (then (return (i32.const -2))))
+    (call $remoteRasterDrawingFont (local.get $state) (local.get $index))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFontsSent)) (i32.add (local.get $index) (i32.const 1)))
     (local.get $index))
 
@@ -1459,25 +1961,88 @@
       (br $bytes)))
     (local.get $hash))
 
-  ;; The next SVG path of the pending frame's resource requests whose
-  ;; definition the client lacks or has in another form, with its Path
-  ;; message pending, or -1. -2 is an error.
-  (func (export "remote_raster_next_path") (param $state i32) (result i32)
-    (local $requests i32) (local $length i32) (local $cursor i32) (local $row i32) (local $path i32)
-    (local $hash i64) (local $ledger i32) (local $entry i32) (local $end i32) (local $at i32)
+  ;; Server: orders the path rows of the pending frame for their Path
+  ;; messages: increasing path kind, then the connection's path index, so
+  ;; that the messages do not depend on the engine's slots. A layer path
+  ;; (kind 1) without a number yet follows the numbered ones of its kind,
+  ;; in the order of its engine slot, and takes the next number at its
+  ;; message; an index that format 9 does not carry comes last, and its
+  ;; message is error 13. Rows stay in their order when their keys are
+  ;; equal. Returns 1, or -1.
+  (func $remoteRasterPathOrderBuild (param $state i32) (result i32)
+    (local $requests i32) (local $at i32) (local $end i32) (local $order i32) (local $path i32) (local $kind i32)
+    (local $slot i32) (local $rank i32) (local $entry i32) (local $rows i32) (local $count i32) (local $index i32) (local $other i32)
+    (local $moved i64) (local $key i32)
     (local.set $requests (call $remoteRasterSpan (local.get $state)
       (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
-    (local.set $length (i32.load offset=4 (local.get $requests)))
-    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterPathLedger)))
+    (local.set $order (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterPathOrder)))
+    (i32.store offset=4 (local.get $order) (i32.const 0))
+    (local.set $at (i32.add (i32.load (local.get $requests)) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))
+    (local.set $end (i32.add (i32.load (local.get $requests)) (i32.load offset=4 (local.get $requests))))
+    (block $rowsDone (loop $rowsLoop
+      (br_if $rowsDone (i32.gt_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)) (local.get $end)))
+      (if (i32.eq (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
+            (global.get $renderer_engine_GLYPH_REQUEST_KIND_PATH))
+        (then
+          (local.set $path (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
+          (local.set $kind (call $remoteRasterPathKind (local.get $path)))
+          (local.set $key (i32.const -1))
+          (if (i32.ge_s (local.get $kind) (i32.const 0))
+            (then
+              (local.set $slot (i32.sub (local.get $path) (call $remoteRasterPathBase (local.get $kind))))
+              (local.set $rank (call $remoteRasterSlotNumber (local.get $state) (call $remoteRasterPathMap (local.get $kind)) (local.get $slot)))
+              (if (i32.lt_s (local.get $rank) (i32.const 0)) (then (local.set $rank (i32.add (i32.const 0x10000) (local.get $slot)))))
+              (local.set $key (i32.or (i32.shl (local.get $kind) (i32.const 24)) (local.get $rank)))))
+          (local.set $entry (call $remoteRasterAppend (local.get $order) (i32.const 8)))
+          (if (i32.eqz (local.get $entry)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+          (i32.store (local.get $entry) (local.get $key))
+          (i32.store offset=4 (local.get $entry) (local.get $path))))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (br $rowsLoop)))
+    ;; Insertion sort by key: the engine rows of one kind are mostly in
+    ;; the order of their numbers already.
+    (local.set $rows (i32.load (local.get $order)))
+    (local.set $count (i32.shr_u (i32.load offset=4 (local.get $order)) (i32.const 3)))
+    (local.set $index (i32.const 1))
+    (block $sorted (loop $insert
+      (br_if $sorted (i32.ge_u (local.get $index) (local.get $count)))
+      (local.set $moved (i64.load (i32.add (local.get $rows) (i32.shl (local.get $index) (i32.const 3)))))
+      (local.set $key (i32.wrap_i64 (local.get $moved)))
+      (local.set $other (local.get $index))
+      (block $placed (loop $shift
+        (br_if $placed (i32.eqz (local.get $other)))
+        (br_if $placed (i32.le_u (i32.load (i32.add (local.get $rows) (i32.shl (i32.sub (local.get $other) (i32.const 1)) (i32.const 3))))
+          (local.get $key)))
+        (i64.store (i32.add (local.get $rows) (i32.shl (local.get $other) (i32.const 3)))
+          (i64.load (i32.add (local.get $rows) (i32.shl (i32.sub (local.get $other) (i32.const 1)) (i32.const 3)))))
+        (local.set $other (i32.sub (local.get $other) (i32.const 1)))
+        (br $shift)))
+      (i64.store (i32.add (local.get $rows) (i32.shl (local.get $other) (i32.const 3))) (local.get $moved))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $insert)))
+    (i32.const 1))
+
+  ;; The next SVG path of the pending frame's resource requests whose
+  ;; definition the client lacks or has in another form, with its Path
+  ;; message pending, or -1. -2 is an error. The first call of a round
+  ;; numbers the frame's resources and orders its path rows
+  ;; ($remoteRasterPathOrderBuild); the messages leave in that order.
+  (func (export "remote_raster_next_path") (param $state i32) (result i32)
+    (local $order i32) (local $cursor i32) (local $path i32)
+    (local $hash i64) (local $ledger i32) (local $entry i32) (local $end i32) (local $at i32)
+    (if (i32.lt_s (call $remoteRasterNumberRound (local.get $state)) (i32.const 0)) (then (return (i32.const -2))))
     (local.set $cursor (i32.load (i32.add (local.get $state) (global.get $remoteRasterRowCursor))))
+    (if (i32.lt_s (local.get $cursor) (i32.const 0))
+      (then
+        (if (i32.lt_s (call $remoteRasterPathOrderBuild (local.get $state)) (i32.const 0)) (then (return (i32.const -2))))
+        (local.set $cursor (i32.const 0))))
+    (local.set $order (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterPathOrder)))
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterPathLedger)))
     (block $none (loop $rows
-      (br_if $none (i32.gt_u (i32.add (local.get $cursor) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)) (local.get $length)))
-      (local.set $row (i32.add (i32.load (local.get $requests)) (local.get $cursor)))
-      (local.set $cursor (i32.add (local.get $cursor) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (br_if $none (i32.ge_u (local.get $cursor) (i32.load offset=4 (local.get $order))))
+      (local.set $path (i32.load offset=4 (i32.add (i32.load (local.get $order)) (local.get $cursor))))
+      (local.set $cursor (i32.add (local.get $cursor) (i32.const 8)))
       (i32.store (i32.add (local.get $state) (global.get $remoteRasterRowCursor)) (local.get $cursor))
-      (br_if $rows (i32.ne (i32.load16_u (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
-        (global.get $renderer_engine_GLYPH_REQUEST_KIND_PATH)))
-      (local.set $path (i32.load (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
       (if (i32.lt_s (call $remoteRasterPath (local.get $state) (local.get $path)) (i32.const 0))
         (then (return (i32.const -2))))
       (local.set $hash (call $remoteRasterHash (i32.load (call $remoteRasterPayloadSpan (local.get $state)))
@@ -1502,14 +2067,48 @@
       (return (local.get $path))))
     (i32.const -1))
 
-  ;; The image entry $token of the host at image index $image is in the
-  ;; frame. Returns 1 when the client lacks it (the host sends an Image), 0
-  ;; when it has it or draws it itself, -1 for a canvas.
-  (func $remoteRasterImagePresent (export "remote_raster_image_present") (param $state i32) (param $image i32) (param $token i32) (param $kind i32) (result i32)
+  ;; The image entry $token of the host at engine image index $image is in
+  ;; the frame. Returns 1 when the client lacks it (the host sends an
+  ;; Image), 0 when it has it or draws it itself, -1 for a canvas. The
+  ;; first call of a round numbers the frame's resources; the ledger keeps
+  ;; the connection's image index ($remoteRasterImageWireIndex).
+  (func (export "remote_raster_image_present") (param $state i32) (param $image i32) (param $token i32) (param $kind i32) (result i32)
+    (local $number i32)
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CANVAS))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS) (i32.const 0) (local.get $image)))))
+    ;; A 2D canvas whose command list the host sends (its Canvas data and
+    ;; its Canvas) holds an image index of kind 0.
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CANVAS_COMMANDS))
+      (then (local.set $kind (global.get $REMOTE_RASTER_IMAGE_DECODED))))
+    (if (i32.ge_u (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CLIENT_DRAWN)) (then (return (i32.const 0))))
+    (if (i32.lt_s (call $remoteRasterNumberRound (local.get $state)) (i32.const 0)) (then (return (i32.const -1))))
+    (local.set $number (call $remoteRasterImageWireIndex (local.get $state) (local.get $image) (local.get $kind)))
+    (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const -1))))
+    (call $remoteRasterImagePresent (local.get $state)
+      (i32.add (call $remoteRasterImageBase (local.get $kind)) (local.get $number)) (local.get $token) (local.get $kind)))
+
+  ;; Server, resources phase: the connection's image index, in the space
+  ;; of entry kind $kind ($REMOTE_RASTER_ENTRY_DECODED or _GLYPH_BITMAP),
+  ;; of engine image index $image; an image without one takes the next.
+  ;; The host sends the Image messages of a frame in increasing kind, then
+  ;; this index. -1 with the error.
+  (func (export "remote_raster_image_number") (param $state i32) (param $image i32) (param $kind i32) (result i32)
+    (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0) (local.get $kind)))))
+    (if (i32.lt_s (call $remoteRasterNumberRound (local.get $state)) (i32.const 0)) (then (return (i32.const -1))))
+    (call $remoteRasterImageWireIndex (local.get $state) (local.get $image) (local.get $kind)))
+
+  ;; The image $image (the connection's image index in engine form, or a
+  ;; color picker plane) with entry $token is in the frame: the ledger
+  ;; row of $image. Returns 1 when the client lacks it, 0 when it has it,
+  ;; or -1.
+  (func $remoteRasterImagePresent (param $state i32) (param $image i32) (param $token i32) (param $kind i32) (result i32)
     (local $ledger i32) (local $entry i32) (local $end i32) (local $round i32)
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CANVAS))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS) (i32.const 0) (local.get $image)))))
-    (if (i32.ge_u (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CLIENT_DRAWN)) (then (return (i32.const 0))))
+    (if (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CLIENT_DRAWN))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_NO_RASTER)))
+      (then (return (i32.const 0))))
     (local.set $round (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound))))
     (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterImageLedger)))
     (local.set $entry (i32.load (local.get $ledger)))
@@ -1530,20 +2129,24 @@
     (i32.store offset=4 (local.get $entry) (local.get $token))
     (i32.const 1))
 
-  ;; The next image the client has and the frame does not draw. Writes its
-  ;; Image release message and returns the message length, or -1 when no
-  ;; image remains.
+  ;; The next image the client has and the frame does not draw, the one of
+  ;; the lowest image index in engine form (increasing kind, then index).
+  ;; Writes its Image release message and returns the message length, or
+  ;; -1 when no image remains.
   (func (export "remote_raster_next_release") (param $state i32) (result i32)
-    (local $ledger i32) (local $entry i32) (local $end i32) (local $image i32) (local $last i32)
+    (local $ledger i32) (local $entry i32) (local $end i32) (local $image i32) (local $last i32) (local $found i32)
     (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterImageLedger)))
     (local.set $entry (i32.load (local.get $ledger)))
     (local.set $end (i32.add (local.get $entry) (i32.load offset=4 (local.get $ledger))))
-    (block $found (loop $search
-      (br_if $found (i32.ge_u (local.get $entry) (local.get $end)))
-      (br_if $found (i32.ne (i32.load offset=8 (local.get $entry)) (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound)))))
+    (block $searched (loop $search
+      (br_if $searched (i32.ge_u (local.get $entry) (local.get $end)))
+      (if (i32.and (i32.ne (i32.load offset=8 (local.get $entry)) (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound))))
+            (i32.or (i32.eqz (local.get $found)) (i32.lt_u (i32.load (local.get $entry)) (i32.load (local.get $found)))))
+        (then (local.set $found (local.get $entry))))
       (local.set $entry (i32.add (local.get $entry) (i32.const 12)))
       (br $search)))
-    (if (i32.ge_u (local.get $entry) (local.get $end)) (then (return (i32.const -1))))
+    (if (i32.eqz (local.get $found)) (then (return (i32.const -1))))
+    (local.set $entry (local.get $found))
     (local.set $image (i32.load (local.get $entry)))
     ;; The last row takes the released row's place.
     (local.set $last (i32.sub (local.get $end) (i32.const 12)))
@@ -1553,14 +2156,20 @@
 
   ;; Whether the pending frame leaves now: a frame is pending, no keyframe
   ;; waits for its Acknowledge, and the frames in flight are fewer than
-  ;; $REMOTE_RASTER_FRAMES_IN_FLIGHT and hold fewer bytes than
-  ;; $REMOTE_RASTER_BYTES_IN_FLIGHT.
+  ;; the connection's limit ($remoteRasterInFlightLimit) and hold fewer bytes than
+  ;; $REMOTE_RASTER_BYTES_IN_FLIGHT, and fewer span bytes than
+  ;; $REMOTE_RASTER_MEMORY_IN_FLIGHT unless none is in flight.
   (func $remoteRasterSendable (export "remote_raster_frame_sendable") (param $state i32) (result i32)
     (i32.and
       (i32.eq (i32.and (i32.load (i32.add (local.get $state) (global.get $remoteRasterFlags))) (i32.const 20)) (i32.const 4))
       (i32.and
-        (i32.lt_u (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))) (global.get $REMOTE_RASTER_FRAMES_IN_FLIGHT))
-        (i32.lt_u (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))) (global.get $REMOTE_RASTER_BYTES_IN_FLIGHT)))))
+        (i32.lt_u (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount)))
+          (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightLimit))))
+        (i32.and
+          (i32.lt_u (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))) (global.get $REMOTE_RASTER_BYTES_IN_FLIGHT))
+          (i32.or (i32.eqz (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))))
+            (i32.lt_u (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory)))
+              (global.get $REMOTE_RASTER_MEMORY_IN_FLIGHT)))))))
 
   ;; The span of stream $stream of the pending frame, with room for
   ;; $length bytes. The host copies the stream there.
@@ -1600,13 +2209,29 @@
       (if (i32.and (i32.eq (i32.load offset=80 (local.get $entry)) (i32.const 1))
             (i32.le_u (i32.load offset=72 (local.get $entry)) (local.get $sequence)))
         (then
-          (i32.store offset=80 (local.get $entry) (i32.const 0))
+          ;; The acknowledged frame stays as the base; the others go.
+          (if (i32.eq (local.get $slot) (local.get $acknowledged))
+            (then (i32.store offset=80 (local.get $entry) (i32.const 0)))
+            (else (call $remoteRasterSlotRelease (local.get $state) (local.get $slot))))
           (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))
             (i32.sub (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))) (i32.const 1)))
           (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))
-            (i32.sub (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))) (i32.load offset=84 (local.get $entry))))))
+            (i32.sub (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))) (i32.load offset=84 (local.get $entry))))
+          (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory))
+            (i32.sub (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory)))
+              (call $remoteRasterSlotMemory (local.get $state) (local.get $slot))))))
       (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
       (br $slots)))
+    ;; The previous base is no frame's base any more.
+    (if (i32.and (i32.and (i32.ne (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase)) (local.get $acknowledged))
+            (i32.ne (i32.and (i32.load (i32.add (local.get $state) (global.get $remoteRasterFlags))) (i32.const 1)) (i32.const 0)))
+          (i32.eqz (i32.load offset=80 (call $remoteRasterSlot (local.get $state)
+            (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase))))))
+      (then
+        (if (i32.ne (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase))
+              (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)))
+          (then (call $remoteRasterSlotRelease (local.get $state)
+            (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase)))))))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRoleBase)) (local.get $acknowledged))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterBaseSequence)) (local.get $sequence))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterCurrentRevision))
@@ -1617,7 +2242,7 @@
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFlags)) (local.get $flags))
     (call $remoteRasterSendable (local.get $state)))
 
-  ;; Encodes the pending frame in the records of format 8 and puts it in
+  ;; Encodes the pending frame in the records of format 16 and puts it in
   ;; flight. The payload is the keyframe streams or the delta operations
   ;; against the base, the newest acknowledged frame. The frame's sequence
   ;; is its command revision, so that two connections to an unchanged
@@ -1631,12 +2256,24 @@
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STATE)
         (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))) (local.get $flags)))))
     (local.set $slot (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRolePending)))
+    ;; The frame's numbers, for a host that sent no resources for it.
+    (if (i32.lt_s (call $remoteRasterNumberFrame (local.get $state)) (i32.const 0)) (then (return (i32.const -1))))
     (if (i32.lt_s (call $remoteRasterEncodeFrame (local.get $state) (local.get $slot)) (i32.const 0)) (then (return (i32.const -1))))
     ;; The pending slot goes in flight; a free slot takes the next pending
     ;; frame.
     (local.set $free (call $remoteRasterFreeSlot (local.get $state)))
     (if (i32.lt_s (local.get $free) (i32.const 0)) (then (unreachable)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRolePending)) (local.get $free))
+    ;; Only the pending frame and the newest sent frame keep engine
+    ;; records: a delta reads the format 16 records of its base, and a new
+    ;; connection takes the newest frame.
+    (local.set $entry (i32.const 0))
+    (block $kept (loop $slots
+      (br_if $kept (i32.ge_u (local.get $entry) (global.get $remoteRasterFrameSlotCount)))
+      (if (i32.and (i32.ne (local.get $entry) (local.get $slot)) (i32.ne (local.get $entry) (local.get $free)))
+        (then (call $remoteRasterSlotSpansRelease (local.get $state) (local.get $entry) (i32.const 0) (i32.const 6))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 1)))
+      (br $slots)))
     (local.set $sequence (i32.load (i32.add (local.get $state) (global.get $remoteRasterNextSequence))))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterNextSequence)) (i32.add (local.get $sequence) (i32.const 1)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterSentSequence)) (local.get $sequence))
@@ -1692,6 +2329,9 @@
       (i32.add (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightCount))) (i32.const 1)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))
       (i32.add (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightBytes))) (i32.load offset=4 (local.get $payload))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory))
+      (i32.add (i32.load (i32.add (local.get $state) (global.get $remoteRasterInFlightMemory)))
+        (call $remoteRasterSlotMemory (local.get $state) (local.get $slot))))
     (local.set $flags (i32.and (local.get $flags) (i32.const -5)))
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_KEYFRAME))
       (then
@@ -1719,47 +2359,351 @@
     (local.set $hash (i32.mul (local.get $hash) (i32.const 0xc2b2ae35)))
     (i32.xor (local.get $hash) (i32.shr_u (local.get $hash) (i32.const 16))))
 
-  ;; Indexes the 4-byte-aligned windows of $base ($length bytes). The table
-  ;; is open-addressed: pairs of (hash, offset + 1). Returns the slot mask,
-  ;; or -1 when the allocation fails.
-  (func $remoteRasterBuildIndex (param $state i32) (param $base i32) (param $length i32) (result i32)
-    (local $windows i32) (local $slots i32) (local $span i32) (local $table i32) (local $offset i32)
-    (local $hash i32) (local $slot i32) (local $mask i32)
-    (local.set $windows (i32.add (i32.shr_u (local.get $length) (i32.const 2)) (i32.const 1)))
+  ;; The index record of stream $stream (REMOTE_RASTER_INDEX_RECORD bytes):
+  ;; the copy of the indexed base stream (a span, 0), the table (a span,
+  ;; 12), the hash of each window of the copy (a span of u32, 24), a
+  ;; second span of hashes that an update writes (36), the slot mask (48;
+  ;; 0: no table), and the sequence of the base frame whose stream the copy
+  ;; holds (52; 0: none named).
+  (func $remoteRasterIndexRecord (param $state i32) (param $stream i32) (result i32)
+    (i32.add (i32.add (local.get $state) (global.get $remoteRasterDeltaIndex))
+      (i32.mul (local.get $stream) (global.get $REMOTE_RASTER_INDEX_RECORD))))
+
+  ;; Frees the index of every stream.
+  (func $remoteRasterIndexRelease (param $state i32)
+    (local $stream i32) (local $record i32)
+    (block $done (loop $streams
+      (br_if $done (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)))
+      (local.set $record (call $remoteRasterIndexRecord (local.get $state) (local.get $stream)))
+      (call $free (i32.load (local.get $record)))
+      (call $free (i32.load offset=12 (local.get $record)))
+      (call $free (i32.load offset=24 (local.get $record)))
+      (call $free (i32.load offset=36 (local.get $record)))
+      (memory.fill (local.get $record) (i32.const 0) (global.get $REMOTE_RASTER_INDEX_RECORD))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $streams))))
+
+  ;; Keeps the index of every stream, but names no base frame: the next
+  ;; delta compares each base stream with the copy.
+  (func $remoteRasterIndexForgetBases (param $state i32)
+    (local $stream i32)
+    (block $done (loop $streams
+      (br_if $done (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)))
+      (i32.store offset=52 (call $remoteRasterIndexRecord (local.get $state) (local.get $stream)) (i32.const 0))
+      (local.set $stream (i32.add (local.get $stream) (i32.const 1)))
+      (br $streams))))
+
+  ;; Empties span $span. Frees its block when the block holds more than
+  ;; four times $needed bytes and more than 64 KiB, so that the memory of
+  ;; the index follows the size of the streams.
+  (func $remoteRasterIndexFit (param $span i32) (param $needed i32)
+    (if (i32.and (i32.gt_u (i32.load offset=8 (local.get $span)) (i32.shl (local.get $needed) (i32.const 2)))
+          (i32.gt_u (i32.load offset=8 (local.get $span)) (i32.const 65536)))
+      (then
+        (call $free (i32.load (local.get $span)))
+        (i32.store (local.get $span) (i32.const 0))
+        (i32.store offset=8 (local.get $span) (i32.const 0))))
+    (i32.store offset=4 (local.get $span) (i32.const 0)))
+
+  ;; The windows of a stream of $length bytes: one at each 4-byte-aligned
+  ;; offset where REMOTE_RASTER_WINDOW bytes remain.
+  (func $remoteRasterWindowCount (param $length i32) (result i32)
+    (if (i32.lt_u (local.get $length) (global.get $REMOTE_RASTER_WINDOW)) (then (return (i32.const 0))))
+    (i32.add (i32.shr_u (i32.sub (local.get $length) (global.get $REMOTE_RASTER_WINDOW)) (i32.const 2)) (i32.const 1)))
+
+  ;; The table slots of the index of a stream of $length bytes: a power of
+  ;; two, at least 64 and at least twice the 4-byte words of the stream.
+  (func $remoteRasterIndexSlots (param $length i32) (result i32)
+    (local $slots i32) (local $words i32)
+    (local.set $words (i32.add (i32.shr_u (local.get $length) (i32.const 2)) (i32.const 1)))
     (local.set $slots (i32.const 64))
     (block $sized (loop $grow
-      (br_if $sized (i32.ge_u (local.get $slots) (i32.shl (local.get $windows) (i32.const 1))))
+      (br_if $sized (i32.ge_u (local.get $slots) (i32.shl (local.get $words) (i32.const 1))))
       (local.set $slots (i32.shl (local.get $slots) (i32.const 1)))
       (br $grow)))
-    (local.set $span (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterIndex)))
-    (i32.store offset=4 (local.get $span) (i32.const 0))
-    (local.set $table (call $remoteRasterAppend (local.get $span) (i32.shl (local.get $slots) (i32.const 3))))
-    (if (i32.eqz (local.get $table)) (then (return (i32.const -1))))
-    (memory.fill (local.get $table) (i32.const 0) (i32.shl (local.get $slots) (i32.const 3)))
-    (local.set $mask (i32.sub (local.get $slots) (i32.const 1)))
+    (local.get $slots))
+
+  ;; Writes the hash of each window from window $from to window $to of
+  ;; $base into the hash span of $record.
+  (func $remoteRasterIndexHash (param $record i32) (param $base i32) (param $from i32) (param $to i32)
+    (local $hashes i32)
+    (local.set $hashes (i32.load offset=24 (local.get $record)))
+    (block $done (loop $windows
+      (br_if $done (i32.ge_u (local.get $from) (local.get $to)))
+      (i32.store (i32.add (local.get $hashes) (i32.shl (local.get $from) (i32.const 2)))
+        (call $remoteRasterWindowHash (i32.add (local.get $base) (i32.shl (local.get $from) (i32.const 2)))))
+      (local.set $from (i32.add (local.get $from) (i32.const 1)))
+      (br $windows))))
+
+  ;; Puts the windows of the hash span of $record from window $from on in
+  ;; the table, in the order of their offsets. The table is open-addressed:
+  ;; pairs of (hash, offset + 1), one pair for each hash. A window keeps
+  ;; the offset of its hash when that offset is smaller and its window
+  ;; still has the hash; else the window's offset replaces it. So the
+  ;; table holds the first offset of each hash of the stream, as a build
+  ;; from the first window does, when every window before $from kept its
+  ;; bytes and its offset, and every pair names a hash of the stream.
+  (func $remoteRasterIndexScan (param $record i32) (param $from i32)
+    (local $table i32) (local $mask i32) (local $hashes i32) (local $windows i32)
+    (local $hash i32) (local $slot i32) (local $entry i32) (local $kept i32)
+    (local.set $table (i32.load offset=12 (local.get $record)))
+    (local.set $mask (i32.load offset=48 (local.get $record)))
+    (local.set $hashes (i32.load offset=24 (local.get $record)))
+    (local.set $windows (i32.shr_u (i32.load offset=28 (local.get $record)) (i32.const 2)))
     (block $done (loop $windowsLoop
-      (br_if $done (i32.gt_u (i32.add (local.get $offset) (global.get $REMOTE_RASTER_WINDOW)) (local.get $length)))
-      (local.set $hash (call $remoteRasterWindowHash (i32.add (local.get $base) (local.get $offset))))
+      (br_if $done (i32.ge_u (local.get $from) (local.get $windows)))
+      (local.set $hash (i32.load (i32.add (local.get $hashes) (i32.shl (local.get $from) (i32.const 2)))))
       (local.set $slot (i32.and (local.get $hash) (local.get $mask)))
       (block $placed (loop $probe
-        (if (i32.eqz (i32.load offset=4 (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3)))))
+        (local.set $entry (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))))
+        (if (i32.eqz (i32.load offset=4 (local.get $entry)))
           (then
-            (i32.store (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))) (local.get $hash))
-            (i32.store offset=4 (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))) (i32.add (local.get $offset) (i32.const 1)))
+            (i32.store (local.get $entry) (local.get $hash))
+            (i32.store offset=4 (local.get $entry) (i32.add (i32.shl (local.get $from) (i32.const 2)) (i32.const 1)))
             (br $placed)))
-        ;; The first offset of a window hash stays.
-        (br_if $placed (i32.eq (i32.load (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3)))) (local.get $hash)))
+        (if (i32.eq (i32.load (local.get $entry)) (local.get $hash))
+          (then
+            ;; The window index of the kept offset.
+            (local.set $kept (i32.shr_u (i32.load offset=4 (local.get $entry)) (i32.const 2)))
+            (br_if $placed (i32.and (i32.lt_u (local.get $kept) (local.get $from))
+              (i32.eq (i32.load (i32.add (local.get $hashes)
+                  (i32.shl (select (local.get $kept) (i32.const 0) (i32.lt_u (local.get $kept) (local.get $from))) (i32.const 2))))
+                (local.get $hash))))
+            (i32.store offset=4 (local.get $entry) (i32.add (i32.shl (local.get $from) (i32.const 2)) (i32.const 1)))
+            (br $placed)))
         (local.set $slot (i32.and (i32.add (local.get $slot) (i32.const 1)) (local.get $mask)))
         (br $probe)))
-      (local.set $offset (i32.add (local.get $offset) (i32.const 4)))
+      (local.set $from (i32.add (local.get $from) (i32.const 1)))
+      (br $windowsLoop))))
+
+  ;; Builds the index of $base ($length bytes) in $record: the copy of the
+  ;; bytes, the hash of each window, and the table of the first offset of
+  ;; each hash. Returns the slot mask, or -1 when the allocation fails.
+  (func $remoteRasterIndexBuild (param $record i32) (param $base i32) (param $length i32) (result i32)
+    (local $slots i32) (local $windows i32) (local $table i32)
+    (local.set $slots (call $remoteRasterIndexSlots (local.get $length)))
+    (local.set $windows (call $remoteRasterWindowCount (local.get $length)))
+    ;; No table until the record is complete.
+    (i32.store offset=48 (local.get $record) (i32.const 0))
+    (call $remoteRasterIndexFit (i32.add (local.get $record) (i32.const 12)) (i32.shl (local.get $slots) (i32.const 3)))
+    (local.set $table (call $remoteRasterAppend (i32.add (local.get $record) (i32.const 12)) (i32.shl (local.get $slots) (i32.const 3))))
+    (if (i32.eqz (local.get $table)) (then (return (i32.const -1))))
+    (call $remoteRasterIndexFit (local.get $record) (local.get $length))
+    (if (i32.eqz (call $remoteRasterPutBytes (local.get $record) (local.get $base) (local.get $length)))
+      (then (return (i32.const -1))))
+    (call $remoteRasterIndexFit (i32.add (local.get $record) (i32.const 24)) (i32.shl (local.get $windows) (i32.const 2)))
+    (if (i32.eqz (call $remoteRasterAppend (i32.add (local.get $record) (i32.const 24)) (i32.shl (local.get $windows) (i32.const 2))))
+      (then (return (i32.const -1))))
+    (call $remoteRasterIndexHash (local.get $record) (local.get $base) (i32.const 0) (local.get $windows))
+    (memory.fill (local.get $table) (i32.const 0) (i32.shl (local.get $slots) (i32.const 3)))
+    (i32.store offset=48 (local.get $record) (i32.sub (local.get $slots) (i32.const 1)))
+    (call $remoteRasterIndexScan (local.get $record) (i32.const 0))
+    (i32.sub (local.get $slots) (i32.const 1)))
+
+  ;; Removes the pair (hash $hash, $value) from the table of $mask + 1
+  ;; slots at $table, if the table holds it. The pairs after it in its run
+  ;; of occupied slots move back, so that every pair stays reachable from
+  ;; the slot of its hash.
+  (func $remoteRasterIndexRemove (param $table i32) (param $mask i32) (param $hash i32) (param $value i32)
+    (local $slot i32) (local $next i32) (local $entry i32)
+    (local.set $slot (i32.and (local.get $hash) (local.get $mask)))
+    (block $found (loop $probe
+      (local.set $entry (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))))
+      (if (i32.eqz (i32.load offset=4 (local.get $entry))) (then (return)))
+      (if (i32.eq (i32.load (local.get $entry)) (local.get $hash))
+        (then
+          (br_if $found (i32.eq (i32.load offset=4 (local.get $entry)) (local.get $value)))
+          (return)))
+      (local.set $slot (i32.and (i32.add (local.get $slot) (i32.const 1)) (local.get $mask)))
+      (br $probe)))
+    (local.set $next (local.get $slot))
+    (block $shifted (loop $shift
+      (local.set $next (i32.and (i32.add (local.get $next) (i32.const 1)) (local.get $mask)))
+      (local.set $entry (i32.add (local.get $table) (i32.shl (local.get $next) (i32.const 3))))
+      (br_if $shifted (i32.eqz (i32.load offset=4 (local.get $entry))))
+      ;; The pair at $next moves into the empty slot when that slot lies
+      ;; between the pair's own slot and $next.
+      (if (i32.ge_u (i32.and (i32.sub (local.get $next) (i32.and (i32.load (local.get $entry)) (local.get $mask))) (local.get $mask))
+            (i32.and (i32.sub (local.get $next) (local.get $slot)) (local.get $mask)))
+        (then
+          (i64.store (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))) (i64.load (local.get $entry)))
+          (local.set $slot (local.get $next))))
+      (br $shift)))
+    (i64.store (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3))) (i64.const 0)))
+
+  ;; Whether the REMOTE_RASTER_WINDOW bytes at $left and at $right are
+  ;; equal.
+  (func $remoteRasterWindowEqual (param $left i32) (param $right i32) (result i32)
+    (i32.and
+      (i32.and (i64.eq (i64.load (local.get $left)) (i64.load (local.get $right)))
+        (i64.eq (i64.load offset=8 (local.get $left)) (i64.load offset=8 (local.get $right))))
+      (i32.and (i64.eq (i64.load offset=16 (local.get $left)) (i64.load offset=16 (local.get $right)))
+        (i64.eq (i64.load offset=24 (local.get $left)) (i64.load offset=24 (local.get $right))))))
+
+  ;; Brings the index of $record from the copy to $base ($length bytes),
+  ;; the stream of another base frame. The windows before the first byte
+  ;; that differs keep their hashes and their table pairs. From there, the
+  ;; windows go in order with a shift, the offset in the base less the
+  ;; offset in the copy: a window whose bytes the copy holds at the shift
+  ;; takes the copy's hash. Another window takes a new hash; after a whole
+  ;; window of such windows, when the table gives an offset where the copy
+  ;; holds the same bytes, the shift follows that offset. So the windows
+  ;; after an edit keep their hashes, at the same offsets or at moved ones.
+  ;; The table then loses the pairs that name a window of the copy that no
+  ;; window of the base took its hash from (the span $marks marks the
+  ;; others), and the windows from the first difference on go through the
+  ;; table again ($remoteRasterIndexScan). So every pair names a hash of
+  ;; the base, and at most half of the slots are occupied. The index is
+  ;; built again when it has no table, when its table is too small or at
+  ;; least four times as large as a build makes, and when the lengths
+  ;; differ by other than a multiple of 4 and the windows from the first
+  ;; difference on are more than half of the windows. Returns the slot
+  ;; mask, or -1 when the allocation fails.
+  (func $remoteRasterIndexUpdate (param $record i32) (param $base i32) (param $length i32) (param $marks i32) (result i32)
+    (local $mask i32) (local $slots i32) (local $copy i32) (local $copyLength i32) (local $limit i32) (local $at i32)
+    (local $windows i32) (local $first i32) (local $hashes i32) (local $moved i32) (local $window i32)
+    (local $shift i32) (local $old i32) (local $running i32) (local $hash i32) (local $found i32) (local $swap i64)
+    (local $misses i32) (local $marked i32) (local $oldWindows i32) (local $table i32)
+    (local.set $mask (i32.load offset=48 (local.get $record)))
+    (local.set $slots (i32.add (local.get $mask) (i32.const 1)))
+    (if (i32.or (i32.eqz (local.get $mask))
+          (i32.or (i32.lt_u (local.get $slots) (call $remoteRasterIndexSlots (local.get $length)))
+            (i32.ge_u (local.get $slots) (i32.shl (call $remoteRasterIndexSlots (local.get $length)) (i32.const 2)))))
+      (then (return (call $remoteRasterIndexBuild (local.get $record) (local.get $base) (local.get $length)))))
+    (local.set $table (i32.load offset=12 (local.get $record)))
+    (local.set $copy (i32.load (local.get $record)))
+    (local.set $copyLength (i32.load offset=4 (local.get $record)))
+    (local.set $limit (select (local.get $copyLength) (local.get $length) (i32.lt_u (local.get $copyLength) (local.get $length))))
+    ;; The bytes that the copy and the base start with: eight at a time,
+    ;; then one at a time.
+    (block $words (loop $word
+      (br_if $words (i32.gt_u (i32.add (local.get $at) (i32.const 8)) (local.get $limit)))
+      (br_if $words (i64.ne (i64.load (i32.add (local.get $copy) (local.get $at))) (i64.load (i32.add (local.get $base) (local.get $at)))))
+      (local.set $at (i32.add (local.get $at) (i32.const 8)))
+      (br $word)))
+    (block $bytes (loop $byte
+      (br_if $bytes (i32.ge_u (local.get $at) (local.get $limit)))
+      (br_if $bytes (i32.ne (i32.load8_u (i32.add (local.get $copy) (local.get $at))) (i32.load8_u (i32.add (local.get $base) (local.get $at)))))
+      (local.set $at (i32.add (local.get $at) (i32.const 1)))
+      (br $byte)))
+    (if (i32.and (i32.eq (local.get $copyLength) (local.get $length)) (i32.eq (local.get $at) (local.get $length)))
+      (then (return (local.get $mask))))
+    (local.set $windows (call $remoteRasterWindowCount (local.get $length)))
+    (local.set $oldWindows (i32.shr_u (i32.load offset=28 (local.get $record)) (i32.const 2)))
+    ;; The first window over the first difference.
+    (local.set $first (select (i32.add (i32.shr_u (i32.sub (local.get $at) (global.get $REMOTE_RASTER_WINDOW)) (i32.const 2)) (i32.const 1))
+      (i32.const 0) (i32.ge_u (local.get $at) (global.get $REMOTE_RASTER_WINDOW))))
+    (if (i32.and (i32.and (i32.sub (local.get $length) (local.get $copyLength)) (i32.const 3))
+          (i32.gt_u (i32.shl (i32.sub (local.get $windows) (local.get $first)) (i32.const 1)) (local.get $windows)))
+      (then (return (call $remoteRasterIndexBuild (local.get $record) (local.get $base) (local.get $length)))))
+    ;; The new hashes go into the second hash span; the windows before the
+    ;; first difference keep theirs. A byte for each window of the copy
+    ;; from the first difference on marks the windows that keep their hash.
+    (call $remoteRasterIndexFit (i32.add (local.get $record) (i32.const 36)) (i32.shl (local.get $windows) (i32.const 2)))
+    (local.set $moved (call $remoteRasterAppend (i32.add (local.get $record) (i32.const 36)) (i32.shl (local.get $windows) (i32.const 2))))
+    (if (i32.eqz (local.get $moved)) (then (return (i32.const -1))))
+    (i32.store offset=4 (local.get $marks) (i32.const 0))
+    (local.set $marked (call $remoteRasterAppend (local.get $marks)
+      (select (i32.sub (local.get $oldWindows) (local.get $first)) (i32.const 0) (i32.gt_u (local.get $oldWindows) (local.get $first)))))
+    (if (i32.eqz (local.get $marked)) (then (return (i32.const -1))))
+    (memory.fill (local.get $marked) (i32.const 0) (i32.load offset=4 (local.get $marks)))
+    (local.set $hashes (i32.load offset=24 (local.get $record)))
+    (memory.copy (local.get $moved) (local.get $hashes) (i32.shl (local.get $first) (i32.const 2)))
+    (local.set $window (local.get $first))
+    (block $done (loop $windowsLoop
+      (br_if $done (i32.ge_u (local.get $window) (local.get $windows)))
+      (local.set $at (i32.shl (local.get $window) (i32.const 2)))
+      (local.set $old (i32.sub (local.get $at) (local.get $shift)))
+      ;; After a window that the copy holds at the shift, the next one
+      ;; needs only its last four bytes compared.
+      (local.set $running
+        (if (result i32) (i32.gt_s (i32.add (local.get $old) (global.get $REMOTE_RASTER_WINDOW)) (local.get $copyLength))
+          (then (i32.const 0))
+          (else (if (result i32) (local.get $running)
+            (then (i32.eq (i32.load offset=28 (i32.add (local.get $copy) (local.get $old)))
+              (i32.load offset=28 (i32.add (local.get $base) (local.get $at)))))
+            (else (if (result i32) (i32.lt_s (local.get $old) (i32.const 0))
+              (then (i32.const 0))
+              (else (call $remoteRasterWindowEqual (i32.add (local.get $copy) (local.get $old)) (i32.add (local.get $base) (local.get $at))))))))))
+      (if (local.get $running)
+        (then
+          (local.set $misses (i32.const 0))
+          (i32.store (i32.add (local.get $moved) (local.get $at)) (i32.load (i32.add (local.get $hashes) (local.get $old))))
+          (local.set $old (i32.shr_u (local.get $old) (i32.const 2)))
+          (if (i32.ge_u (local.get $old) (local.get $first))
+            (then (i32.store8 (i32.add (local.get $marked) (i32.sub (local.get $old) (local.get $first))) (i32.const 1)))))
+        (else
+          (local.set $hash (call $remoteRasterWindowHash (i32.add (local.get $base) (local.get $at))))
+          (i32.store (i32.add (local.get $moved) (local.get $at)) (local.get $hash))
+          ;; An edit in place leaves the shift as it is: the windows over it
+          ;; differ, and the windows after them match again.
+          (local.set $misses (i32.add (local.get $misses) (i32.const 1)))
+          (if (i32.ge_u (local.get $misses) (i32.const 8))
+            (then
+              (local.set $found (call $remoteRasterLookupHash (local.get $table) (local.get $mask) (local.get $hash)))
+              (if (i32.and (i32.ge_s (local.get $found) (i32.const 0))
+                    (i32.le_u (i32.add (local.get $found) (global.get $REMOTE_RASTER_WINDOW)) (local.get $copyLength)))
+                (then (if (call $remoteRasterWindowEqual (i32.add (local.get $copy) (local.get $found)) (i32.add (local.get $base) (local.get $at)))
+                  (then
+                    ;; The window keeps its hash at the new shift.
+                    (local.set $shift (i32.sub (local.get $at) (local.get $found)))
+                    (local.set $running (i32.const 1))
+                    (local.set $misses (i32.const 0))
+                    (local.set $found (i32.shr_u (local.get $found) (i32.const 2)))
+                    (if (i32.ge_u (local.get $found) (local.get $first))
+                      (then (i32.store8 (i32.add (local.get $marked) (i32.sub (local.get $found) (local.get $first))) (i32.const 1))))))))))))
+      (local.set $window (i32.add (local.get $window) (i32.const 1)))
       (br $windowsLoop)))
+    ;; The pairs of the copy's windows that no window kept.
+    (local.set $window (local.get $first))
+    (block $removed (loop $oldLoop
+      (br_if $removed (i32.ge_u (local.get $window) (local.get $oldWindows)))
+      (if (i32.eqz (i32.load8_u (i32.add (local.get $marked) (i32.sub (local.get $window) (local.get $first)))))
+        (then (call $remoteRasterIndexRemove (local.get $table) (local.get $mask)
+          (i32.load (i32.add (local.get $hashes) (i32.shl (local.get $window) (i32.const 2))))
+          (i32.add (i32.shl (local.get $window) (i32.const 2)) (i32.const 1)))))
+      (local.set $window (i32.add (local.get $window) (i32.const 1)))
+      (br $oldLoop)))
+    ;; The second hash span becomes the first.
+    (local.set $swap (i64.load offset=24 (local.get $record)))
+    (local.set $limit (i32.load offset=32 (local.get $record)))
+    (i64.store offset=24 (local.get $record) (i64.load offset=36 (local.get $record)))
+    (i32.store offset=32 (local.get $record) (i32.load offset=44 (local.get $record)))
+    (i64.store offset=36 (local.get $record) (local.get $swap))
+    (i32.store offset=44 (local.get $record) (local.get $limit))
+    (call $remoteRasterIndexScan (local.get $record) (local.get $first))
+    ;; The copy takes the base's bytes from the first window on.
+    (local.set $copy (call $remoteRasterReserve (local.get $record) (local.get $length)))
+    (if (i32.eqz (local.get $copy)) (then (return (i32.const -1))))
+    (local.set $at (i32.shl (local.get $first) (i32.const 2)))
+    (memory.copy (i32.add (local.get $copy) (local.get $at)) (i32.add (local.get $base) (local.get $at))
+      (i32.sub (local.get $length) (local.get $at)))
+    (i32.store offset=4 (local.get $record) (local.get $length))
     (local.get $mask))
 
-  ;; The indexed source offset of the window at $at, or -1.
-  (func $remoteRasterLookup (param $state i32) (param $mask i32) (param $at i32) (result i32)
-    (local $table i32) (local $hash i32) (local $slot i32) (local $value i32)
-    (local.set $table (i32.load (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterIndex))))
-    (local.set $hash (call $remoteRasterWindowHash (local.get $at)))
+  ;; The slot mask of the index of stream $stream, brought to $base
+  ;; ($length bytes), the stream of the base frame. An index that names
+  ;; the base frame's sequence stays as it is. Returns -1 when the
+  ;; allocation fails.
+  (func $remoteRasterIndexPrepare (param $state i32) (param $stream i32) (param $base i32) (param $length i32) (result i32)
+    (local $record i32) (local $sequence i32) (local $mask i32)
+    (local.set $record (call $remoteRasterIndexRecord (local.get $state) (local.get $stream)))
+    (local.set $sequence (i32.load (i32.add (local.get $state) (global.get $remoteRasterBaseSequence))))
+    (if (i32.and (i32.and (i32.ne (i32.load offset=48 (local.get $record)) (i32.const 0)) (i32.ne (local.get $sequence) (i32.const 0)))
+          (i32.eq (i32.load offset=52 (local.get $record)) (local.get $sequence)))
+      (then (return (i32.load offset=48 (local.get $record)))))
+    (local.set $mask (call $remoteRasterIndexUpdate (local.get $record) (local.get $base) (local.get $length)
+      (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterScratch))))
+    ;; After a failed allocation, the next frame builds the index again.
+    (if (i32.lt_s (local.get $mask) (i32.const 0))
+      (then (i32.store offset=48 (local.get $record) (i32.const 0)) (return (i32.const -1))))
+    (i32.store offset=52 (local.get $record) (local.get $sequence))
+    (local.get $mask))
+
+  ;; The offset that the table of $mask + 1 slots at $table holds for
+  ;; hash $hash, or -1.
+  (func $remoteRasterLookupHash (param $table i32) (param $mask i32) (param $hash i32) (result i32)
+    (local $slot i32) (local $value i32)
     (local.set $slot (i32.and (local.get $hash) (local.get $mask)))
     (loop $probe
       (local.set $value (i32.load offset=4 (i32.add (local.get $table) (i32.shl (local.get $slot) (i32.const 3)))))
@@ -1769,6 +2713,10 @@
       (local.set $slot (i32.and (i32.add (local.get $slot) (i32.const 1)) (local.get $mask)))
       (br $probe))
     (i32.const -1))
+
+  ;; The source offset that the table holds for the window at $at, or -1.
+  (func $remoteRasterLookup (param $table i32) (param $mask i32) (param $at i32) (result i32)
+    (call $remoteRasterLookupHash (local.get $table) (local.get $mask) (call $remoteRasterWindowHash (local.get $at))))
 
   (func $remoteRasterMatch (param $base i32) (param $baseLength i32) (param $source i32)
     (param $current i32) (param $currentLength i32) (param $offset i32) (result i32)
@@ -1798,7 +2746,7 @@
     (local $payload i32) (local $stream i32) (local $baseSpan i32) (local $span i32)
     (local $base i32) (local $baseLength i32) (local $current i32) (local $currentLength i32)
     (local $mask i32) (local $offset i32) (local $shift i32) (local $source i32) (local $length i32)
-    (local $indexed i32) (local $indexedLength i32) (local $insertFrom i32)
+    (local $indexed i32) (local $indexedLength i32) (local $insertFrom i32) (local $table i32)
     (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
     (i32.store offset=4 (local.get $payload) (i32.const 0))
     (block $streamsDone (loop $streams
@@ -1810,9 +2758,10 @@
       (local.set $baseLength (i32.load offset=4 (local.get $baseSpan)))
       (local.set $current (i32.load (local.get $span)))
       (local.set $currentLength (i32.load offset=4 (local.get $span)))
-      ;; The index of the base's windows is built at the first window that
-      ;; the running match does not cover: a stream that differs from the
-      ;; base in a few places never needs it. -2: not built yet.
+      ;; The index of the base's windows stays from frame to frame
+      ;; ($remoteRasterIndexPrepare). The encoder brings it to the base at
+      ;; the first window that the running match does not cover: a stream
+      ;; equal to the base never needs it. -2: not prepared yet.
       (local.set $mask (i32.const -2))
       (local.set $offset (i32.const 0))
       (local.set $shift (i32.const 0))
@@ -1827,9 +2776,10 @@
           (then
             (if (i32.eq (local.get $mask) (i32.const -2))
               (then
-                (local.set $mask (call $remoteRasterBuildIndex (local.get $state) (local.get $base) (local.get $baseLength)))
-                (if (i32.lt_s (local.get $mask) (i32.const 0)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))))
-            (local.set $indexed (call $remoteRasterLookup (local.get $state) (local.get $mask) (i32.add (local.get $current) (local.get $offset))))
+                (local.set $mask (call $remoteRasterIndexPrepare (local.get $state) (local.get $stream) (local.get $base) (local.get $baseLength)))
+                (if (i32.lt_s (local.get $mask) (i32.const 0)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+                (local.set $table (i32.load offset=12 (call $remoteRasterIndexRecord (local.get $state) (local.get $stream))))))
+            (local.set $indexed (call $remoteRasterLookup (local.get $table) (local.get $mask) (i32.add (local.get $current) (local.get $offset))))
             (if (i32.ge_s (local.get $indexed) (i32.const 0))
               (then
                 (local.set $indexedLength (call $remoteRasterMatch (local.get $base) (local.get $baseLength) (local.get $indexed)
@@ -1868,7 +2818,7 @@
     (local $kind i32) (local $value i32) (local $shift i32) (local $index i32) (local $byte i32)
     (if (i32.lt_u (local.get $available) (i32.const 2)) (then (return (i32.const 0))))
     (local.set $kind (i32.load8_u (local.get $at)))
-    (if (i32.or (i32.eqz (local.get $kind)) (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_KIND_VARIATION)))
+    (if (i32.or (i32.eqz (local.get $kind)) (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_ANSWER)))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_KIND) (i32.const 0) (local.get $kind)))))
     (local.set $index (i32.const 1))
     (block $done (loop $bytes
@@ -1927,6 +2877,37 @@
       (br $fields)))
     (local.get $at))
 
+  ;; Reads a Hello body: the format count (u8), the formats (u32 each),
+  ;; the codec bits (u8). Field 0 is this endpoint's format, which the list
+  ;; must hold, and field 1 the codec bits. Returns the bytes read, or -1:
+  ;; error 10 when the list lacks this endpoint's format (the value is the
+  ;; newest format of the list, 0 for none), error 3 for a short body,
+  ;; error 19 for a longer one.
+  (func $remoteRasterReadHello (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
+    (local $count i32) (local $index i32) (local $format i32) (local $newest i32) (local $found i32) (local $end i32)
+    (if (i32.eqz (local.get $bodyLength))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY) (i32.const 0) (local.get $bodyLength)))))
+    (local.set $count (i32.load8_u (local.get $body)))
+    (local.set $end (i32.add (i32.const 2) (i32.shl (local.get $count) (i32.const 2))))
+    (if (i32.gt_u (local.get $end) (local.get $bodyLength))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY) (local.get $end) (local.get $bodyLength)))))
+    (if (i32.ne (local.get $end) (local.get $bodyLength))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD)
+        (global.get $REMOTE_RASTER_KIND_HELLO) (local.get $bodyLength)))))
+    (block $done (loop $formats
+      (br_if $done (i32.ge_u (local.get $index) (local.get $count)))
+      (local.set $format (i32.load align=1 (i32.add (i32.add (local.get $body) (i32.const 1)) (i32.shl (local.get $index) (i32.const 2)))))
+      (if (i32.eq (local.get $format) (global.get $REMOTE_RASTER_VERSION)) (then (local.set $found (i32.const 1))))
+      (if (i32.gt_u (local.get $format) (local.get $newest)) (then (local.set $newest (local.get $format))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $formats)))
+    (if (i32.eqz (local.get $found))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_VERSION) (global.get $REMOTE_RASTER_VERSION) (local.get $newest)))))
+    (call $remoteRasterSetField (local.get $state) (i32.const 0) (f64.convert_i32_u (global.get $REMOTE_RASTER_VERSION)))
+    (call $remoteRasterSetField (local.get $state) (i32.const 1)
+      (f64.convert_i32_u (i32.load8_u (i32.add (local.get $body) (i32.sub (local.get $end) (i32.const 1))))))
+    (local.get $end))
+
   ;; Reads the received message of $length bytes in the input span. Returns
   ;; its kind, or -1. The fields of its fixed header are readable through
   ;; remote_raster_field. A compressed part is at
@@ -1951,12 +2932,11 @@
     ;; Field codes: 0 u8, 1 u32, 2 f32, 3 f64; two bits each.
     (local.set $read
       (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_HELLO))
-        ;; u32 version, u8 codecs.
-        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 1) (i32.const 2) (i32.const 0)))
+        (then (call $remoteRasterReadHello (local.get $state) (local.get $body) (local.get $bodyLength)))
       (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONFIGURATION))
-        ;; u32 u32 f32 u8, then ten f32.
+        ;; u32 u32 f32 u8, ten f32, then u32 page index and u32 page count.
         (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength)
-          (i64.const 0xAAAAA25) (i32.const 14) (i32.const 0)))
+          (i64.const 0x5AAAAA25) (i32.const 16) (i32.const 0)))
       (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
         (then (call $remoteRasterReadFontHeader (local.get $state) (local.get $body) (local.get $bodyLength)))
       (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_GLYPHS))
@@ -1987,12 +2967,40 @@
       (else (if (result i32) (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_INPUT))
             (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_DOCUMENT_STATE)))
         (then (call $remoteRasterReadRecord (local.get $state) (local.get $kind) (local.get $body) (local.get $bodyLength)))
-      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_ROLE))
-        ;; u8 role, u32 clients.
-        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 4) (i32.const 2) (i32.const 0)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_SESSION_STATE))
+        ;; u8 controller, u32 clients, u32 grants 0 to 31, u32 grants 32 to 63,
+        ;; f32 width and f32 height of the render target's viewport.
+        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 0xA54) (i32.const 6) (i32.const 0)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_REFUSED))
+        ;; u8 grant.
+        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 0) (i32.const 1) (i32.const 0)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONTROL_REQUEST))
+        ;; u32 request.
+        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 1) (i32.const 1) (i32.const 0)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONTROL_ANSWER))
+        ;; u32 request, u8 accept.
+        (then (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 1) (i32.const 2) (i32.const 0)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_SHARED))
+        ;; u8 writable, then the name.
+        (then (call $remoteRasterReadFolder (local.get $state) (local.get $kind) (local.get $body) (local.get $bodyLength)
+          (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 0) (i32.const 1) (i32.const 0))))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_REQUEST))
+        ;; u32 request, u8 operation, u32 offset bits 0 to 31, u32 offset
+        ;; bits 32 to 63, u32 length, u32 path length, then the path and
+        ;; the data.
+        (then (call $remoteRasterReadFolder (local.get $state) (local.get $kind) (local.get $body) (local.get $bodyLength)
+          (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 0x551) (i32.const 6) (i32.const 0))))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_ANSWER))
+        ;; u32 request, u8 status, then the data.
+        (then (call $remoteRasterReadFolder (local.get $state) (local.get $kind) (local.get $body) (local.get $bodyLength)
+          (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 1) (i32.const 2) (i32.const 0))))
       (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_VARIATION))
         (then (call $remoteRasterReadVariation (local.get $state) (local.get $body) (local.get $bodyLength)))
-        (else (i32.const 0))))))))))))))))))))))))))))))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+        (then (call $remoteRasterReadCanvasDataHeader (local.get $state) (local.get $body) (local.get $bodyLength)))
+      (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS))
+        (then (call $remoteRasterReadCanvasHeader (local.get $state) (local.get $body) (local.get $bodyLength)))
+        (else (i32.const 0))))))))))))))))))))))))))))))))))))))))))))))
     (if (i32.lt_s (local.get $read) (i32.const 0)) (then (return (i32.const -1))))
     ;; An Image release has no compressed part.
     (if (i32.and (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE)) (i32.ne (local.get $read) (local.get $bodyLength)))
@@ -2002,12 +3010,6 @@
             (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_PATH))))
       (then (if (i32.lt_s (call $remoteRasterReceivedResourceIndex (local.get $state) (local.get $kind)) (i32.const 0))
         (then (return (i32.const -1))))))
-    ;; Another format version: the offset is the version of this endpoint,
-    ;; the value the received one.
-    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_HELLO))
-      (then (if (f64.ne (call $remoteRasterFieldValue (local.get $state) (i32.const 0)) (f64.convert_i32_u (global.get $REMOTE_RASTER_VERSION)))
-        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_VERSION) (global.get $REMOTE_RASTER_VERSION)
-          (i32.trunc_sat_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 0)))))))))
     ;; The rest of the body: a compressed part.
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterReceivedCompressed)) (i32.add (local.get $body) (local.get $read)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterReceivedCompressedLength)) (i32.sub (local.get $bodyLength) (local.get $read)))
@@ -2042,7 +3044,7 @@
   ;; Client: the engine index of the received Image, Image release or Path
   ;; message of kind $kind (fields 0 the index, 1 its kind): the engine
   ;; base of its kind plus the index. Returns it, or -1 with error 23 for a
-  ;; kind that format 8 does not have or an index outside its space.
+  ;; kind that format 16 does not have or an index outside its space.
   (func $remoteRasterReceivedResourceIndex (param $state i32) (param $kind i32) (result i32)
     (local $index f64) (local $indexKind i32) (local $space i32) (local $base i32)
     (local.set $index (call $remoteRasterFieldValue (local.get $state) (i32.const 0)))
@@ -2061,26 +3063,32 @@
       (i32.add (local.get $base) (i32.trunc_f64_u (local.get $index))))
     (i32.const 1))
 
-  ;; The engine index of the received Image, Image release or Path
-  ;; message: a client host keys the image or the path definition by it.
+  ;; The engine index of the received Image, Image release, Path or
+  ;; Canvas message: a client host keys the image, the canvas or the path
+  ;; definition by it.
   (func (export "remote_raster_resource_index") (param $state i32) (result i32)
     (local $kind i32)
     (local.set $kind (i32.load (i32.add (local.get $state) (global.get $remoteRasterReceivedKind))))
-    (if (i32.eqz (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE))
+    (if (i32.eqz (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS)))
           (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE))
             (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_PATH)))))
       (then (unreachable)))
     (i32.load (i32.add (local.get $state) (global.get $remoteRasterResourceIndex))))
 
   ;; Font fields: 0 face, 1 file source, 2 file length, 3 axis count, 4 the
-  ;; address of the axis records (u32 tag, i16 coordinate) in the received
-  ;; body, which stays until remote_raster_apply. A body shorter than its
+  ;; address of the axis records (u32 tag, i16 coordinate) and 5 the address
+  ;; of the file identity (32 bytes) in the received body, which stays
+  ;; until remote_raster_apply. A body shorter than its identity or its
   ;; axis records is error 3.
   (func $remoteRasterReadFontHeader (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
     (local $read i32) (local $count i32) (local $end i32)
     ;; u32 u32 u32
     (local.set $read (call $remoteRasterReadFields (local.get $state) (local.get $body) (local.get $bodyLength) (i64.const 0x15) (i32.const 3) (i32.const 0)))
     (if (i32.lt_s (local.get $read) (i32.const 0)) (then (return (i32.const -1))))
+    ;; The file identity.
+    (call $remoteRasterSetField (local.get $state) (i32.const 5) (f64.convert_i32_u (i32.add (local.get $body) (local.get $read))))
+    (local.set $read (i32.add (local.get $read) (i32.const 32)))
     (if (i32.lt_u (local.get $bodyLength) (i32.add (local.get $read) (i32.const 2)))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY)
         (i32.add (local.get $read) (i32.const 2)) (local.get $bodyLength)))))
@@ -2098,7 +3106,7 @@
   ;; width, 9 height, 10 row stride, 11 channel layout, 12 sample type, 13
   ;; bits, 14 alpha mode, 15 transfer, 16 primaries, 17 gamma, 18
   ;; reference white, 19 tone mapping. An entry kind (the image kind)
-  ;; outside format 8 is error 23; an enumeration outside format 8 is
+  ;; outside format 16 is error 23; an enumeration outside format 16 is
   ;; error 22.
   (func $remoteRasterReadImageHeader (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
     (local $read i32) (local $more i32) (local $kind i32)
@@ -2152,12 +3160,14 @@
     (local.get $pointer))
 
   ;; Client: applies the received Keyframe, Delta, Font, Glyphs, Color
-  ;; glyph or Path with its decompressed payload. A frame becomes the
-  ;; current frame; a font is registered as the connection's next font;
-  ;; glyph data joins its font file; a Path payload becomes the engine's
-  ;; definition record. Returns 1, or -1.
+  ;; glyph, Path or Canvas data with its decompressed payload, or the
+  ;; received Variation or Canvas. A frame becomes the current frame; a
+  ;; font is registered as the connection's next font; glyph data joins
+  ;; its font file; a Path payload becomes the engine's definition record;
+  ;; Canvas data joins the ledger. Returns 1, or -1.
   (func (export "remote_raster_apply") (param $state i32) (result i32)
     (local $kind i32)
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterClient)) (i32.const 1))
     (local.set $kind (i32.load (i32.add (local.get $state) (global.get $remoteRasterReceivedKind))))
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
       (then (return (call $remoteRasterInstallFont (local.get $state)))))
@@ -2173,6 +3183,10 @@
       (then (return (call $remoteRasterApplyDelta (local.get $state)))))
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_VARIATION))
       (then (return (call $remoteRasterInstallVariation (local.get $state)))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+      (then (return (call $remoteRasterApplyCanvasData (local.get $state)))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS))
+      (then (return (call $remoteRasterApplyCanvas (local.get $state)))))
     (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_KIND) (i32.const 0) (local.get $kind)))
 
   ;; Variation fields: 0 key, 1 optical sizing off, 2 pair count, 3 the
@@ -2194,7 +3208,7 @@
     (if (i32.gt_u (local.get $bodyLength) (local.get $expected))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD)
         (global.get $REMOTE_RASTER_KIND_VARIATION) (local.get $bodyLength)))))
-    (if (i32.or (i32.eqz (local.get $key)) (i32.ge_u (local.get $key) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)))
+    (if (i32.or (i32.eqz (local.get $key)) (i32.ge_u (local.get $key) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 0) (local.get $key)))))
     (if (i32.gt_u (local.get $off) (i32.const 1))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RECORD) (i32.const 2) (local.get $off)))))
@@ -2205,12 +3219,13 @@
     (local.get $bodyLength))
 
   ;; Client: the table of control blocks by variation key, made on first
-  ;; use (LANGUAGE_TABLE_MAX_ENTRIES words, zero). 0 with an allocation
+  ;; use (EXTERNAL_VARIATION_KEY_BASE words, zero: one for each wire key).
+  ;; 0 with an allocation
   ;; error.
   (func $remoteRasterVariationTable (param $state i32) (result i32)
     (local $span i32) (local $bytes i32) (local $at i32)
     (local.set $span (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterVariationControls)))
-    (local.set $bytes (i32.shl (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES) (i32.const 2)))
+    (local.set $bytes (i32.shl (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE) (i32.const 2)))
     (if (i32.eqz (i32.load offset=4 (local.get $span)))
       (then
         (local.set $at (call $remoteRasterAppend (local.get $span) (local.get $bytes)))
@@ -2251,17 +3266,18 @@
     (i32.const 1))
 
   ;; Client: the engine variation key of wire key $key: 0 for 0, else
-  ;; LANGUAGE_TABLE_MAX_ENTRIES + $key, which names the client's control
+  ;; EXTERNAL_VARIATION_KEY_BASE + $key: the engine's key space of another
+  ;; core's controls, which names the client's control
   ;; ($renderer_engine_shapeVariationControl) apart from a document's.
   (func $remoteRasterClientVariationKey (param $key i32) (result i32)
-    (select (i32.add (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES) (local.get $key)) (i32.const 0) (local.get $key)))
+    (select (i32.add (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE) (local.get $key)) (i32.const 0) (local.get $key)))
 
   ;; Client: whether variation key $key of a text command or a glyph row
   ;; lacks its Variation message: a key of 256 or more, or a key other
   ;; than 0 without a control.
   (func $remoteRasterVariationMissing (param $state i32) (param $key i32) (result i32)
     (local $table i32)
-    (if (i32.ge_u (local.get $key) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)) (then (return (i32.const 1))))
+    (if (i32.ge_u (local.get $key) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)) (then (return (i32.const 1))))
     (if (i32.eqz (local.get $key)) (then (return (i32.const 0))))
     (local.set $table (i32.load (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterVariationControls))))
     (if (i32.eqz (i32.load offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterVariationControls))))
@@ -2276,7 +3292,7 @@
     (local.set $table (i32.load (local.get $span)))
     (if (i32.eqz (i32.load offset=4 (local.get $span))) (then (call $free (local.get $table)) (return)))
     (block $done (loop $keys
-      (br_if $done (i32.ge_u (local.get $key) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)))
+      (br_if $done (i32.ge_u (local.get $key) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)))
       (call $free (i32.load (i32.add (local.get $table) (i32.shl (local.get $key) (i32.const 2)))))
       (local.set $key (i32.add (local.get $key) (i32.const 1)))
       (br $keys)))
@@ -2367,7 +3383,7 @@
   ;; sets 'wght' for its outlines.
   (func $remoteRasterInstallFont (param $state i32) (result i32)
     (local $payload i32) (local $length i32) (local $bytes i32) (local $index i32) (local $number i32)
-    (local $source f64) (local $sourceEntry i32) (local $allocated i32) (local $at i32)
+    (local $source f64) (local $sourceEntry i32) (local $allocated i32) (local $at i32) (local $known i32) (local $digest i32)
     (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
     (local.set $length (i32.load offset=4 (local.get $payload)))
     (local.set $number (i32.shr_u (i32.load offset=4 (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)))
@@ -2376,7 +3392,8 @@
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX)
         (local.get $number) (global.get $renderer_engine_FONT_TABLE_MAX_ENTRIES)))))
     (local.set $source (call $remoteRasterFieldValue (local.get $state) (i32.const 1)))
-    (if (f64.ne (local.get $source) (f64.const 4294967295))
+    (if (i32.and (f64.ne (local.get $source) (f64.const 4294967295))
+          (f64.ne (local.get $source) (f64.convert_i32_u (global.get $REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA))))
       (then
         ;; The file of an earlier font of the connection: the new instance
         ;; shares its bytes. A payload is the skeleton of another face of
@@ -2397,13 +3414,30 @@
         ;; skeleton ranges, and the bytes outside them stay zero until a
         ;; Glyphs message writes them.
         (local.set $length (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 2))))
-        (local.set $bytes (call $tryAllocate (select (local.get $length) (i32.const 1) (local.get $length))))
-        (if (i32.eqz (local.get $bytes))
-          (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $length)))))
-        (local.set $allocated (local.get $bytes))
-        (memory.fill (local.get $bytes) (i32.const 0) (local.get $length))
-        (if (i32.lt_s (call $remoteRasterApplyRanges (local.get $state) (local.get $bytes) (local.get $length)) (i32.const 0))
-          (then (call $free (local.get $allocated)) (return (i32.const -1))))))
+        (local.set $digest (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 5))))
+        (local.set $known (call $remoteRasterKnownFile (local.get $length) (local.get $digest)))
+        (if (f64.eq (local.get $source) (f64.convert_i32_u (global.get $REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA)))
+          (then
+            ;; A font file of Canvas data, which the host wrote whole as
+            ;; the payload ($remoteRasterCanvasFontFile).
+            (local.set $bytes (call $remoteRasterCanvasFontFile (local.get $state) (local.get $length) (local.get $digest)))
+            (if (i32.eqz (local.get $bytes)) (then (return (i32.const -1)))))
+        (else (if (local.get $known)
+          (then
+            ;; The file of this identity that an earlier Font message
+            ;; installed (another connection's): the instance shares it,
+            ;; and the skeleton ranges land on bytes that the file holds.
+            (if (i32.lt_s (call $remoteRasterApplyRanges (local.get $state) (local.get $known) (local.get $length)) (i32.const 0))
+              (then (return (i32.const -1))))
+            (local.set $bytes (local.get $known)))
+          (else
+            (local.set $bytes (call $tryAllocate (select (local.get $length) (i32.const 1) (local.get $length))))
+            (if (i32.eqz (local.get $bytes))
+              (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $length)))))
+            (local.set $allocated (local.get $bytes))
+            (memory.fill (local.get $bytes) (i32.const 0) (local.get $length))
+            (if (i32.lt_s (call $remoteRasterApplyRanges (local.get $state) (local.get $bytes) (local.get $length)) (i32.const 0))
+              (then (call $free (local.get $allocated)) (return (i32.const -1))))))))))
     ;; The engine registers a copy of the bytes (an identical registered
     ;; file shares that file's copy).
     (if (i32.lt_s (call $remoteRasterFontAxisValues (local.get $state) (local.get $bytes) (local.get $length)
@@ -2411,13 +3445,24 @@
       (then (if (local.get $allocated) (then (call $free (local.get $allocated)))) (return (i32.const -1))))
     (local.set $index (call $fontInstanceRegister (local.get $bytes) (local.get $length)
       (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 0)))
-      (i32.const 0) (global.get $remoteRasterFontWidth) (global.get $remoteRasterFontSlant)))
+      (i32.const 0) (global.get $remoteRasterFontWidth) (global.get $remoteRasterFontSlant)
+      ;; The bytes are freed below: the engine keeps its own copy.
+      (i32.const 0)))
     (if (local.get $allocated) (then (call $free (local.get $allocated))))
     (if (i32.lt_s (local.get $index) (i32.const 0))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_FONT_INDEX) (local.get $number) (local.get $index)))))
     (local.set $at (call $remoteRasterAppend (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterFontOrder)) (i32.const 4)))
     (if (i32.eqz (local.get $at)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
     (i32.store (local.get $at) (local.get $index))
+    ;; A new file keeps its identity for the Font messages of later
+    ;; connections.
+    (if (local.get $digest)
+      (then (if (i32.eqz (call $remoteRasterKnownFileAdd
+          (i32.load (i32.add (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+              (i32.mul (local.get $index) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE)))
+            (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES)))
+          (local.get $length) (local.get $digest)))
+        (then (return (call $remoteRasterAllocationFailure (local.get $state)))))))
     (i32.const 1))
 
   ;; Client: the frame of the received message (field 0, its sequence) in
@@ -2580,7 +3625,7 @@
       (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1))))
     (i32.const 1))
 
-  ;; Client: decodes the current frame from the records of format 8 into
+  ;; Client: decodes the current frame from the records of format 16 into
   ;; the engine's records (remote-raster-format.watpart), checks their
   ;; record rules, and copies the decoded glyph entries into the engine's
   ;; glyph buffer, which raster_plan_prepare reads text glyphs from. The
@@ -2648,13 +3693,13 @@
             (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD)
               (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_FONT)) (local.get $value)))))
           (local.set $value (i32.load16_u (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS))))
-          ;; The decoded row holds the client key (LANGUAGE_TABLE_MAX_ENTRIES
+          ;; The decoded row holds the client key (EXTERNAL_VARIATION_KEY_BASE
           ;; + wire key, or 0).
           (if (i32.or (i32.and (i32.ne (local.get $value) (i32.const 0))
-                (i32.lt_u (local.get $value) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)))
+                (i32.lt_u (local.get $value) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)))
               (call $remoteRasterVariationMissing (local.get $state)
-                (select (i32.sub (local.get $value) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)) (i32.const 0)
-                  (i32.ge_u (local.get $value) (global.get $renderer_engine_LANGUAGE_TABLE_MAX_ENTRIES)))))
+                (select (i32.sub (local.get $value) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)) (i32.const 0)
+                  (i32.ge_u (local.get $value) (global.get $renderer_engine_EXTERNAL_VARIATION_KEY_BASE)))))
             (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD)
               (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS)) (local.get $value)))))
           (local.set $size (f64.promote_f32 (f32.load (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_FONT_SIZE)))))
@@ -2682,7 +3727,7 @@
       (br $rows)))
     (i32.const 1))
 
-  ;; The current frame of a client: its streams in the records of format 8.
+  ;; The current frame of a client: its streams in the records of format 16.
   (func (export "remote_raster_stream_pointer") (param $state i32) (param $stream i32) (result i32)
     (if (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)) (then (unreachable)))
     (i32.load (call $remoteRasterWireSpan (local.get $state)

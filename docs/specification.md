@@ -1,10 +1,10 @@
 # Glint stream format
 
-**Status:** NORMATIVE for format version 8. Two documents are part of this specification:
+**Status:** NORMATIVE for format version 16. Two documents are part of this specification:
 [the frame streams](streams.md) define the bytes of the six streams, and
 [the resources](resources.md) define the resource identities and the
 resource messages. The format is not declared stable: a reader reads only
-format version 8 (see "Versions"). [Glint clips](clips.md) keep the
+format version 16 (see "Versions"). [Glint clips](clips.md) keep the
 messages of a connection with the presentation time of each frame, in a
 file that a player draws without a network. A program that writes Glint
 messages, for a connection or for a clip, starts at "Writing messages".
@@ -22,13 +22,24 @@ current version, and no reader reads an older version:
 
 | Data | Version that a reader reads | Another version |
 | --- | --- | --- |
-| A stream | Format version 8 in the Hello | Error 10: the value is the version read, the offset is the version supported (8) |
-| A clip | Clip format version 1, which holds Glint format version 8 | Error 24 of [the clips](clips.md): the error names the version read and the version supported |
+| A stream | Format version 16 among the formats of the Hello | Error 10: the value is the newest format of the Hello (0 when it names none), the offset is the version supported (16) |
+| A clip | Clip format version 2, which holds Glint format version 16 | Error 24 of [the clips](clips.md): the error names the version read and the version supported |
 
 A reader does not convert a message of an older version, and it does not
 skip a field that it does not know. A writer writes the current version
 only. When a version changes, the conformance files are recorded again
 with the new version.
+
+From format 14 on, the Hello has one layout in every format: its kind 1,
+its body length, the count of formats (u8), each format (u32), then the
+codec bits (u8). A client names each format that it reads, and the server
+answers with one of them. Each later message of the connection is in that
+format. A client that reads more than one format therefore connects to a
+server of any of them.
+
+One field of a message is open to later values without a new format: the
+grants of a Session state message ("Grants"). Each other change of a
+message, of a record or of a stream is a new format.
 
 ## Roles
 
@@ -73,30 +84,43 @@ bytes of each resource message and the work of the client.
 | Color glyph cache slot and its path slots | Color glyph (14) | The cache slot: the n-th Color glyph message of the connection installs slot n; the n-th path row of the connection installs path slot n |
 | SVG path definition | Path (6) | The path kind and the path index in the space of that kind |
 | Decoded image or color glyph bitmap | Image (4) | The entry kind and the image index in the space of that kind |
+| Font file, image or command list of a 2D canvas, or document drawing of an SVG image | Canvas data (18) | The SHA-256 of its payload |
+| 2D canvas or SVG image | Canvas (19) | An image index of kind 0; the image is the bitmap that a command list or a document drawing draws |
 
 A client draws the glyphs of the text commands and does not shape text.
 The server therefore sends each font file as byte ranges at their offsets
 in the file: the skeleton of the file in the Font message, and the data of
 each glyph that a frame draws in a Glyphs message.
 
-Images carry decoded pixels: a raster image, an SVG image raster and a
-bitmap color glyph (`sbix` or `CBDT`). The server sends an image again
-when its image entry changes.
+Images carry decoded pixels: a raster image and a bitmap color glyph
+(`sbix` or `CBDT`). The server sends an image again when its image entry
+changes.
 
-A canvas and a video frame have their pixels only in a GPU texture that a
-renderer with a GPU draws. A server that has no GPU cannot send them: a
-frame that draws one throws, and the server closes the connection with the
-image index in the reason.
+An SVG image (an `<img>`, a CSS background, mask or border image, a 2D
+canvas source or an SVG `<image>`) is a document of its own. The server
+sends it as a document drawing: the messages of one frame of the image's
+document, at the size and the density at which the frame draws the
+image. The client draws the drawing into a bitmap with its own GPU, and
+the image index draws that bitmap.
+
+A 2D canvas is a list of drawing commands. The server sends the command
+list of each 2D canvas that a frame draws, with the images, the font
+files and the lists of other canvases that the list names, and the
+client draws the list with its own GPU. A WebGPU canvas and a video
+frame have their pixels only in a GPU texture. A server that has no GPU
+cannot send them: a frame that draws one is error 16, and the server
+closes the connection with the image index in the reason.
 
 ## Pacing
 
 The server sends each new frame without waiting for the client, within
-two limits: at most 16 frames in flight, and fewer than 131,072 payload
-bytes in flight before compression. A frame
-is in flight from its send until an Acknowledge of it or of a later frame
-arrives. When a limit stops the server, it keeps only the newest prepared
-frame, and an Acknowledge that brings the frames in flight under both
-limits sends that frame.
+three limits: at most 16 frames in flight, fewer than 131,072 payload
+bytes in flight before compression, and, while a frame is in flight, fewer
+than 2,097,152 bytes of the server's records of the frames in flight. A
+frame is in flight from its send until an Acknowledge of it or of a later
+frame arrives. When a limit stops the server, it keeps only the newest
+prepared frame, and an Acknowledge that brings the frames in flight under
+the limits sends that frame.
 
 An Acknowledge of sequence S states that the client holds frame S and
 every earlier frame. Frame S becomes the server's base, and the server
@@ -117,19 +141,143 @@ A server can serve one document to more than one client. Each client has
 its own connection state: its codec, the resources it holds, its frames in
 flight and its base. Every client receives the frames of the document.
 
-One client is the controller. Its Size and Input messages reach the
-document, and the document lays out at its viewport. The other clients are
-viewers: the server reads their Size and Input messages and gives them to
-no document. A viewer draws each frame at the controller's viewport.
+One client is the controller. Its Input messages reach the document. The
+other clients are viewers: the server gives their Input messages to no
+document.
 
-- The first client of a session without clients is the controller. A
-  later client is a viewer.
-- A Take control message from a viewer makes it the controller at once.
-  The document then lays out at the new controller's newest Size.
+The server lays the document out at each client's viewport. Each viewport
+is a render target: its layout, its paint, and the frames of the clients
+that it holds. The document, its script and its state exist one time; only
+the layout, the paint and the frames are separate for each render target.
+
+- The Size of a client puts it in the render target of its viewport (its
+  width and height in CSS pixels, and its device scale). A client without a
+  Size is in the render target of the controller.
+- A document has at most 4 render targets. A client whose viewport would
+  make a fifth one joins the render target of the nearest width, and it
+  draws the frames at that target's viewport. A server without the memory
+  for one more render target does the same with fewer targets.
+- The render target of the controller is the primary target. The
+  document's own viewport is the primary target's viewport: its script
+  reads that viewport and that layout (its width, its media queries, the
+  geometry of its elements), and the controller's input hits that layout.
+  A script that measures the layout and changes the document from the
+  measure therefore lays out right only in the primary target.
+- A change of the document renders a frame in each render target. A render
+  target without a client ends.
+- The scroll positions of the document and of its elements are state of
+  the document, which every render target shares. A render target clamps
+  them to its own content.
+
+- The first client with the grant Take control of a session without a
+  controller is the controller. Each other client is a viewer.
+- A Take control message from a viewer with the grant Take control makes
+  it the controller at once. The document then lays out at the new
+  controller's newest Size.
+- A Request control message from a viewer with the grant Request control
+  asks for control. When the session has no controller, the viewer becomes
+  the controller at once. Otherwise the server sends the controller a
+  Control request with a number for the request. A Control answer that
+  accepts the request makes the viewer the controller; one that declines
+  it, a later request of the same viewer, and the departure of either
+  client end the request. A viewer has at most one open request.
 - When the controller leaves, the client that attached first among the
-  others becomes the controller.
-- After its Hello, and after each change of a role or of the number of
-  clients, the server sends each client a Role message.
+  others with the grant Take control becomes the controller.
+- A client without Take control and Request control stays a viewer. A
+  session without a client that can take control has no controller; its
+  frames show the document at the document's own viewport.
+- After its Hello, and after each change of its grants, of the controller,
+  of the number of clients or of the viewport of its render target, the
+  server sends each client a Session state message.
+
+### Grants
+
+The server gives each client a set of grants, for example by the client's
+authorization. A grant allows one channel: a family of messages and
+records. The Session state message carries the set as 64 bits, and it
+changes during a connection when the server changes the grants.
+
+The server enforces each grant. It gives no message of a channel that the
+client is not granted to the document. The first time that a client sends
+such a message, the server sends it a Refused message that names the
+grant. The client uses the grants only to offer its user the controls of
+the channels that it may use, and to ask its user for a device permission
+only for a channel that it may use.
+
+| Bit | Grant | The messages that it allows |
+| --- | --- | --- |
+| 0 | Take control | Take control (15) |
+| 1 | Request control | Request control (21) |
+| 2 | Input | Input records 1 to 13 and 15 of the controller: pointer, wheel, keys, text, composition, focus and preferences |
+| 3 | Paste | Input record 14 (paste) of the controller |
+| 4 | Copy out | Input records 16 and 17 (copy, cut) of the controller, and the Document state records 2 (clipboard) that answer them |
+| 5 | Upload | Assigned to a channel of a later format: files that the client's user chooses |
+| 6 | Download | Assigned to a channel of a later format: files that the document saves |
+| 7 | Folder read | Folder shared (24) and Folder closed (25), and the Folder requests (26) that list and read ("Shared folders") |
+| 8 | Folder write | The Folder requests (26) that write, create, rename, delete and set a length, with Folder read ("Shared folders") |
+| 9 | See participants | The client count of the Session state message; without it, the count is 0 |
+
+Bits 10 to 63 are free. A later format that adds a channel assigns its
+grant the next free bit. A client ignores each bit whose grant it does not
+know: a bit can only allow a channel, and the server enforces it. The
+meaning of a bit changes only in a new format.
+
+A server can give a client grants that are not in this table, for a
+channel that it does not have; they allow nothing. A controller without
+the grant Input still lays out the document at its viewport.
+
+### Shared folders
+
+The user of a client can share one folder of the client's device with
+the server, for example a folder that a browser page picked with
+`showDirectoryPicker`. The server reads and writes inside that folder
+only: it never learns a path outside it.
+
+- A client with the grant Folder read can send Folder shared. Its user
+  chose the folder, and whether the server may write it (writable 1). A
+  later Folder shared replaces the shared folder.
+- Folder closed ends the share. The client answers each later Folder
+  request with status 5.
+- The server sends Folder requests to a client that shares a folder and
+  holds Folder read. An operation that changes the folder (2 to 6) also
+  needs Folder write and a writable share. The client answers each
+  request with one Folder answer, in any order.
+- A server keeps at most 16 Folder requests of a client in flight. When
+  the share ends, the grants change or the client leaves, the server
+  fails each request in flight with status 5.
+- A server ignores a Folder answer to a request that is not in flight.
+
+A path names an entry inside the shared folder: names separated by `/`.
+The empty path is the folder itself. A path with an empty name, the name
+`.` or `..`, a backslash, a NUL byte or a leading `/` is invalid: the
+client answers it with status 4 and touches nothing.
+
+| Operation | Request | Data of the request | Data of the answer with status 0 |
+| --- | --- | --- | --- |
+| 0 | List the directory at the path | none | an entry for each child: kind (u8: 0 file, 1 directory), size in bytes (u32: bits 0 to 31; u32: bits 32 to 63; 0 for a directory), modification time (f64: milliseconds since 1970, 0 when unknown), name length (u32), the name (UTF-8) |
+| 1 | Read at most length bytes of the file at the path from offset | none | the bytes; fewer than length at the end of the file |
+| 2 | Write the data to the file at the path at offset; a missing file is created | the bytes, at most 1,048,576 | none |
+| 3 | Create the directory at the path | none | none |
+| 4 | Rename the entry at the path | the new path (UTF-8) | none |
+| 5 | Delete the file or the empty directory at the path | none | none |
+| 6 | Set the length of the file at the path to offset | none | none |
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Done |
+| 1 | No entry at the path, or a parent that is not a directory |
+| 2 | An entry is at the new path or at a directory to create |
+| 3 | Not allowed: the share is not writable, or the client's device refused |
+| 4 | An invalid path |
+| 5 | No folder is shared |
+| 6 | Another failure |
+
+A read has a length of at most 1,048,576. A Folder request with an
+operation above 6, a read length or write data above 1,048,576, or a path
+length past the body is error 19; so is a Folder shared with writable
+above 1 or a name of 0 or more than 255 bytes, and a Folder answer with a
+status above 6. A Folder request is a message between the endpoints: a
+clip holds none.
 
 ## Codecs
 
@@ -139,20 +287,24 @@ no document. A viewer draws each frame at the controller's viewport.
 | 2 | deflate-raw (RFC 1951) |
 | 4 | none: the compressed part is the payload |
 
-The client sends the first message: a Hello with the bits of every codec
-that it decompresses. The server answers with a Hello that names one codec:
-zstd when the client offers it, else deflate-raw, else none. The client
-checks that it offered that codec. Every compressed part of the
-connection uses that codec. A browser without a `"zstd"`
-`DecompressionStream` offers deflate-raw and none. A browser has no
-synchronous compressor, so a server in a browser compresses with none only,
-and fails with the chosen codec when the client offers another.
+The client sends the first message: a Hello with the formats that it reads
+and the bits of every codec that it decompresses. The server answers with
+a Hello that names one format of the client's list (the newest format that
+the server reads) and one codec:
+of the codecs that the client offers and the server compresses, zstd, else
+deflate-raw, else none. A server that compresses none of the client's
+codecs fails the connection with error 15. The client checks that it
+offered the chosen codec. Every compressed part of the connection uses
+that codec. A browser without a `"zstd"` `DecompressionStream` offers
+deflate-raw and none. A browser has no synchronous compressor, so a server
+in a browser compresses with none only.
 
 ## Resource selection
 
 The server keeps a ledger for each connection: the fonts that it sent, the
 glyphs of each font file that it sent, each SVG path definition that it
-sent, and each image that it sent. Before each frame, the server sends the
+sent, each image and each canvas that it sent, and the identity of each
+Canvas data message that it sent. Before each frame, the server sends the
 resource messages that the frame reads and the ledger does not hold, in the
 order of "Order of the resource messages" in [the resources](resources.md):
 
@@ -167,19 +319,28 @@ order of "Order of the resource messages" in [the resources](resources.md):
   the client does not have;
 - an Image message for each image that the frame draws and that changed
   since the server sent it, or that the server did not send;
-- an Image release message for each image that the client keeps and that
-  the server no longer sends.
+- for each 2D canvas that the frame draws and whose command list changed
+  since the server sent it, or that the server did not send: a Canvas data
+  message for each font file, image, command list and document drawing
+  that the list needs and the client does not hold, then a Canvas message;
+- for each SVG image that the frame draws and whose document drawing
+  differs from the one that the client holds at its index: a Canvas data
+  message of the drawing when the client does not hold it, then a Canvas
+  message;
+- an Image release message for each image or canvas that the client keeps
+  and that the server no longer sends.
 
-A canvas or a video frame has its pixels only in a GPU texture. A server
-without a GPU does not send it: a frame that draws one is error 16.
+A WebGPU canvas or a video frame has its pixels only in a GPU texture. A
+server without a GPU does not send it: a frame that draws one is error 16.
 
 ## Transports
 
-A connection carries the messages of "Messages" over one of three
+A connection carries the messages of "Messages" over one of four
 transports. The messages are the same on all. Every message other than
 Keyframe and Delta is a control message. The resource messages are the
 control messages that a frame can read: Configuration, Font, Glyphs,
-Color glyph, Image, Image release, Path and Variation.
+Color glyph, Image, Image release, Path, Variation, Canvas data and
+Canvas.
 
 ### WebSocket
 
@@ -190,10 +351,11 @@ later frame always follows an earlier one.
 ### QUIC
 
 The connection uses QUIC (RFC 9000) with TLS 1.3 and the application
-protocol (ALPN) `glint/8`.
+protocol (ALPN) `glint`. The Hello names the format.
 
 - The client opens one bidirectional stream. The client writes its
-  messages on it (Hello, Size, Input, Acknowledge, Take control). The
+  messages on it (Hello, Size, Input, Acknowledge, Take control, Request
+  control, Control answer). The
   server writes its control messages on it, in order.
 - The server sends each Keyframe and Delta on a unidirectional stream of
   its own, which holds that one message, and finishes the stream. When the
@@ -204,7 +366,7 @@ protocol (ALPN) `glint/8`.
   before it (the last field of its header). The client applies a frame
   only when it has received that many resource messages, and keeps a
   frame that arrives earlier until it has. A frame never waits for another
-  control message, such as Document state or Role. Of the frames that
+  control message, such as Document state or Session state. Of the frames that
   wait, the client keeps the newest. A frame whose sequence is not above
   the newest frame that the client applied is stale; the client drops it.
 
@@ -234,6 +396,16 @@ The browser checks the certificate by its trust anchors, or by
 `serverCertificateHashes`: the SHA-256 of an ECDSA P-256 certificate whose
 validity period is 14 days or less.
 
+### MessagePort
+
+A server and a client in one browser page, or in a page and its workers,
+connect through the two ports of one `MessageChannel`. Each message is one
+`ArrayBuffer` posted on the port, in order, in both directions, as on
+WebSocket. An end that closes the connection posts `{ close: [code,
+reason] }` with a WebSocket close code and a reason, and closes its port.
+A port that receives a value that is neither an `ArrayBuffer` nor a close
+closes the connection with code 1002.
+
 ## Messages
 
 All integers are little-endian. A varint is an unsigned LEB128 integer of
@@ -251,18 +423,18 @@ reader then waits for more bytes. An unknown kind or a varint longer than five b
 error that names the kind or the byte offset.
 
 A body that has a compressed part holds a header, then the compressed
-bytes to the end of the body. Font, Image, Path, Keyframe, Delta, Glyphs
-and Color glyph have a compressed part; the other kinds have none. A
-body longer than its fields is error 19 for Input, Document state and
-Variation, and error 3 for Image release; a client ignores the bytes
-after the fields of another kind without a compressed part, and a writer
-writes none.
+bytes to the end of the body. Font, Image, Path, Keyframe, Delta, Glyphs,
+Color glyph and Canvas data have a compressed part; the other kinds have
+none. A body longer than its fields is error 19 for Input, Document state
+and Variation, and error 3 for Image release and Canvas; a client ignores
+the bytes after the fields of another kind without a compressed part, and
+a writer writes none.
 
 | Kind | Name | Direction | Body |
 | --- | --- | --- | --- |
-| 1 | Hello | both | format version (u32, 8), codec bits (u8): a client lists the codecs it decompresses; the server answers with the one codec it chose |
-| 2 | Configuration | server | target width and height in device pixels (u32, u32), device scale (f32), render mode (u8: 0 standard, 1 high dynamic range), visible rectangle x, y, width, height (4 × f32), background red, green, blue, alpha (4 × f32), light-ink and dark-ink text thickening (2 × f32): 53 bytes ("Configuration (2)" in [the resources](resources.md)) |
-| 3 | Font | server | face index, file source, file length (3 × u32, the file length 0 when the file source is an earlier font), axis count (u16), then for each axis other than `wght` and `opsz` its tag (u32) and normalized coordinate (i16, F2Dot14); compressed: the skeleton ranges of the font file, or nothing when the file source is an earlier font |
+| 1 | Hello | both | format count (u8, 1 to 255), each format (u32), codec bits (u8): a client lists each format that it reads and the codecs it decompresses; the server answers with the one format and the one codec it chose. A format count of 0 is error 10; a body longer than its formats and codec bits is error 19 |
+| 2 | Configuration | server | target width and height in device pixels (u32, u32), device scale (f32), render mode (u8: 0 standard, 1 high dynamic range), visible rectangle x, y, width, height (4 × f32), background red, green, blue, alpha (4 × f32), light-ink and dark-ink text thickening (2 × f32), page index and page count (u32, u32): 61 bytes ("Configuration (2)" in [the resources](resources.md)) |
+| 3 | Font | server | face index, file source, file length (3 × u32, the file length 0 when the file source is an earlier font), file identity (32 bytes: the SHA-256 of the whole file, zero when the file source is an earlier font), axis count (u16), then for each axis other than `wght` and `opsz` its tag (u32) and normalized coordinate (i16, F2Dot14); compressed: the skeleton ranges of the font file, or nothing when the file source is an earlier font |
 | 4 | Image | server | image index (u32, in the space of the entry kind), entry kind (u8: 0 decoded, 1 glyph bitmap), contents opaque (u8), glyph box (5 × f32, kind 1 only), width, height, row stride (3 × u32), channel layout, sample type, bits per sample, alpha mode, transfer function, primaries (6 × u8), gamma, reference white luminance (2 × f64), canvas tone mapping standard (u8); compressed: pixel bytes |
 | 5 | Image release | server | image index (u32, in the space of the entry kind), entry kind (u8): 5 bytes |
 | 6 | Path | server | path index (u32, in the space of the path kind), path kind (u8: 0 SVG path, 1 color glyph layer, 2 text stroke); compressed: the 40-byte path record with the path's bounds, the path text and the dash floats |
@@ -274,9 +446,19 @@ writes none.
 | 12 | Document state | server | one document state record |
 | 13 | Glyphs | server | font number (u32) of a font on the file; compressed: glyph data ranges of the font file |
 | 14 | Color glyph | server | font (u32), font size (f32), units per em (u32), text color (4 × f32, zero for a program that does not paint it), box (4 × f32: left, top, right, bottom in CSS px from the glyph origin, y down), cached (u8), path row count (u32); compressed: the path rows (font, glyph (2 × u32), box (4 × f32) in font units, y down), then the program (its operation length (u32), its text color flag (u32), its operations). The n-th Color glyph message of the connection installs cache slot n; the n-th path row installs path slot n |
-| 15 | Take control | client | empty: the client asks to be the controller (see "Shared sessions") |
-| 16 | Role | server | role (u8: 0 viewer, 1 controller), clients (u32): the client's role and the number of clients of the document |
+| 15 | Take control | client | empty: the client becomes the controller (see "Shared sessions") |
+| 16 | Session state | server | controller (u8: 0 a viewer, 1 the controller), clients (u32: the number of clients of the document, 0 without the grant See participants), grants (u32: bits 0 to 31; u32: bits 32 to 63) ("Grants"), the viewport of the client's render target (2 × f32: width and height in CSS pixels; 0 and 0 before the target has a viewport) ("Shared sessions") |
 | 17 | Variation | server | key (u16, 1 to 255), optical sizing off (u8, 0 or 1), pair count (u16), then for each pair its tag (u32) and value (f32): the `font-variation-settings` and `font-optical-sizing` control of one variation key; 5 + 8 × pair count bytes |
+| 18 | Canvas data | server | identity (32 bytes: the SHA-256 of the payload), data kind (u8: 0 font file, 1 image, 2 command list, 3 document drawing); compressed: the font file, the image, the command list or the document drawing ("Canvas data (18)" in [the resources](resources.md)) |
+| 19 | Canvas | server | image index (u32, in the space of image kind 0), identity (32 bytes) of a command list or a document drawing: the image at that index is the bitmap that the list or the drawing draws; 36 bytes |
+| 20 | Refused | server | grant (u8, the bit of the grant): the server gave a message of the client to no document, because the client lacks that grant ("Grants") |
+| 21 | Request control | client | empty: the client asks the controller for control (see "Shared sessions") |
+| 22 | Control request | server | request (u32): a viewer asks this client, the controller, for control; the number names the request |
+| 23 | Control answer | client | request (u32), accept (u8, 0 or 1): the controller's answer to a Control request |
+| 24 | Folder shared | client | writable (u8, 0 or 1), then the name of the folder to the end of the body (UTF-8, 1 to 255 bytes): the client's user shares a folder ("Shared folders") |
+| 25 | Folder closed | client | empty: the client's user stops sharing the folder |
+| 26 | Folder request | server | request (u32), operation (u8, 0 to 6), offset (u32: bits 0 to 31; u32: bits 32 to 63), length (u32), path length (u32), then the path (path length bytes) and the data of the operation to the end of the body ("Shared folders") |
+| 27 | Folder answer | client | request (u32), status (u8, 0 to 6), then the data of the answer to the end of the body ("Shared folders") |
 
 Every server writes the sequence of the frame as the command revision of
 its Keyframe or Delta. The two fields are equal.
@@ -393,8 +575,9 @@ A writer gives each frame of a connection these header fields:
   sequence of the frame before it plus 1.
 - The command revision: the sequence.
 - The resource messages: the number of resource messages (Configuration,
-  Font, Glyphs, Color glyph, Image, Image release, Path and Variation)
-  that the writer wrote on the connection before the frame.
+  Font, Glyphs, Color glyph, Image, Image release, Path, Variation, Canvas
+  data and Canvas) that the writer wrote on the connection before the
+  frame.
 
 A Keyframe is always valid. A Delta is valid only against a base frame
 that the client keeps: on a connection, the newest frame that the client
@@ -429,12 +612,14 @@ steps. Each step names the section that gives its rules.
    entries, the scroll table with entry 0, the gradient stops, the
    scrollbar rows, and the rows of stream 5 in their total order.
 4. Give the fonts, the variation keys, the color glyph slots and the
-   image and path indices their numbers ("Numbering for a writer" in
-   [the resources](resources.md)).
+   image and path indices their numbers, each kind in the order of its
+   first use and never from the renderer's own slots ("Numbering for a
+   writer" in [the resources](resources.md)).
 5. Before the frame, write the resource messages that the client does
    not hold: Font with its file ranges, Variation, Glyphs, Color glyph,
-   Path, Image and Image release ("Order of the resource messages" and
-   the section of each message in [the resources](resources.md)).
+   Path, Image, Canvas data, Canvas and Image release ("Order of the
+   resource messages" and the section of each message in
+   [the resources](resources.md)).
    Compress each payload with the codec ("Compressed parts").
 6. Write the frame as a Keyframe or a Delta ("Writing frames").
 7. In a clip, put each message in its record, with the presentation time
@@ -462,20 +647,24 @@ client that reports an error closes the connection.
 | 7 | Delta base is not a frame that the client keeps | the client's current sequence |
 | 8 | Font number without a Font message, or a Font message that the client cannot register | the font number; the offset is the number of Font messages of the connection. A file source that is not an earlier font also gives error 8 |
 | 9 | Allocation failed | the byte count |
-| 10 | Format version differs | the received version; the offset is the format version of the receiving endpoint (8), so the error names both versions |
+| 10 | No format in common: the Hello names no format that the receiving endpoint reads | the newest format of the Hello (0 when it names none); the offset is the format version of the receiving endpoint (16), so the error names both versions |
 | 11 | Acknowledge of a frame that is not in flight | the received sequence |
 | 12 | Operation in the wrong endpoint state | the endpoint flags, or the entry kind |
 | 13 | The core has no definition of the path, or a Path message whose bounds differ from the client's own by more than one f32 step ([the resources](resources.md), "Path") | the path index; for the bounds, the number of f32 steps (0x7FFFFFFF for more, or for NaN), and the offset is the bound (0 minimum x, 1 minimum y, 2 maximum x, 3 maximum y) |
 | 14 | A glyph stream of more than 161,319 entries ("Limits"), or a frame while the client keeps all its frame slots | the stream length, or the frame's sequence |
 | 15 | No codec in common, or a codec the client did not offer | the codec bits |
-| 16 | A frame draws a canvas or a video frame | the image index |
-| 17 | A font file range or table outside the file, a glyph ID past the file's glyph count, or a malformed table record | the length, glyph count or table tag; the offset is the file offset or the glyph ID |
-| 18 | A frame's command stream breaks a rule of [the frame streams](streams.md): a command that format 8 does not have or that the end of the stream cuts, a rect with `flags & 3` = 0, a text glyph span outside stream 1 or a `glyphOffset` that is not a multiple of 14, a gradient stop span outside stream 3, an extend mode of 3 or reflect on a CSS kind, a text weight of 0 or above 1000, a variation key that no Variation message defined, an image kind above 1 or an image with flag bit 7, a path kind above 2 in an SVG path command or a path-mask clip entry, an image index or a path index outside the index space of its kind, a Color glyph command whose slot no Color glyph message installed | the opcode or the field (the index for an index outside its space); the offset is the byte offset of the command in stream 0 |
+| 16 | A frame draws a WebGPU canvas or a video frame, or a 2D canvas whose command list draws one | the image index |
+| 17 | A font file range or table outside the file, a glyph ID past the file's glyph count, a malformed table record, or a range of a Font or Glyphs payload whose bytes differ from nonzero bytes that the client's file holds at its offset (inconsistent data: [the resources](resources.md), "Lifetimes") | the length, glyph count or table tag; for a differing range, the range length; the offset is the file offset or the glyph ID |
+| 18 | A frame's command stream breaks a rule of [the frame streams](streams.md): a command that format 16 does not have or that the end of the stream cuts, a rect with `flags & 3` = 0, a text glyph span outside stream 1 or a `glyphOffset` that is not a multiple of 14, a gradient stop span outside stream 3, an extend mode of 3 or reflect on a CSS kind, a text weight of 0 or above 1000, a variation key that no Variation message defined, an image kind above 1 or an image with flag bit 7, a path kind above 2 in an SVG path command or a path-mask clip entry, an image index or a path index outside the index space of its kind, a Color glyph command whose slot no Color glyph message installed | the opcode or the field (the index for an index outside its space); the offset is the byte offset of the command in stream 0 |
 | 19 | A record type the message kind does not have, a record field of the wrong kind, too many or too few fields, or a body longer than its record; a Variation message whose key is 0, above 255, already defined or not the next key, or whose optical sizing byte is above 1 | the record type, the field code or the field count; the offset is the message kind or the field index; for a Variation message, the key or the optical sizing byte |
 | 20 | A Color glyph slot or path slot outside the capacity (the 16129th Color glyph message of the connection, the 16385th path row of the connection, or a program path slot that no path row installed), or a program that breaks a rule of "Color glyph" in [the resources](resources.md): an operation length below 4 or past the program, an unknown operation code, a length that differs from the length of the code, a FILL stop count of 0 or above 255, a pop that does not close the innermost open group, clip or mask, a depth above 32, or an operation that stays open at the end | the slot or the path slot, and the offset is the capacity (16128 or 16384); for a program rule, the length, code, stop count, path slot or depth, and the offset is the byte offset of the operation in the program |
 | 21 | A stream of a frame that breaks its record rules before the client plans the frame: a stream 1 length that is not a multiple of 14; a stream 2 length that is not a multiple of 8 or is less than 8; a stream 3 length that is not a multiple of 28; a stream 4 length that is not a multiple of 40; a stream 5 that is not empty and not `4 + 20 × count` bytes; a row kind above 1; a glyph row whose font number has no Font message, whose variation key no Variation message defined, or whose font size or optical size is negative or not finite; a path row whose path kind is above 2, whose path index is outside the index space of its path kind, or whose screen size is negative or not finite | for a stream length, the offset is the length and the value is the stream index; for a row field, the offset is the byte offset of the field in stream 5 and the value is the field |
-| 22 | An image whose encoding format 8 does not carry: an ICC transfer function at the server, or an enumeration value outside its table at the client ("Image" in [the resources](resources.md)) | the field; the offset is the byte offset of the field in the Image body |
-| 23 | An Image, Image release or Path message names a kind that format 8 does not have, or an index outside the index space of its kind ("Identities" in [the resources](resources.md)) | the index; the offset is the kind |
+| 22 | An image whose encoding format 16 does not carry: an ICC transfer function at the server, or an enumeration value outside its table at the client ("Image" in [the resources](resources.md)) | the field; the offset is the byte offset of the field in the Image body |
+| 23 | An Image, Image release, Path or Canvas message names a kind that format 16 does not have, or an index outside the index space of its kind ("Identities" in [the resources](resources.md)) | the index; the offset is the kind |
+| 36 | A Canvas data message whose data kind format 16 does not have, or whose payload breaks the layout of its data kind ("Canvas data (18)" in [the resources](resources.md)) | the field or the payload length; the offset is the byte offset of the field in the payload, or 0xFFFFFFFF for the data kind |
+| 37 | A Canvas data message whose payload does not have the SHA-256 of its identity, or a command list or a Canvas message that names data that the client does not hold or holds as another data kind | the data kind that the name needs, or 0xFFFFFFFF for an identity that differs; the offset is the byte offset of the name in the payload, or of the identity in the Canvas body |
+
+Codes 24 to 35 are the errors of [the clips](clips.md).
 
 A frame that breaks a rule of [the frame streams](streams.md) gives error
 21, error 18, error 8 or a raster plan failure ("Validation" in the frame

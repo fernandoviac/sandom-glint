@@ -30,8 +30,8 @@ load the Glint core in place of its own core.
   module of `sandom`. Sandom compiles its core once in a process; when a
   module of `sandom` loads first, the import fails and tells you so.
 - A page: the import map maps `sandom/renderer-core.wasm` to the file of
-  `@sandom/glint/glint-core.wasm`. A page that only plays clips with the
-  WebGPU backend can map `@sandom/glint/player-core.wasm`, the Glint core
+  `@sandom/glint/glint-core.wasm`. A page that only plays clips, on WebGPU or
+  on WebGL 2, can map `@sandom/glint/player-core.wasm`, the Glint core
   reduced to the exports that the clip player calls.
 
 ## Record and play a still
@@ -74,7 +74,7 @@ await player.close();
 | Entry | Content |
 | --- | --- |
 | `@sandom/glint/install-core` | Makes the Glint core the renderer core of a Deno, Node or Bun process. |
-| `@sandom/glint/raster-clip` | `createRemoteRasterClipRecorder`, `openRemoteRasterClip`, `clipSegments` and `clipParts`. |
+| `@sandom/glint/raster-clip` | `createRemoteRasterClipRecorder`, `openRemoteRasterClip`, `clipSegments`, `clipParts` and `frameDigests`. |
 | `@sandom/glint/raster-clip-player` | `openGlintClip`, the clip player. |
 | `@sandom/glint/raster-stream-server` | The Glint server of a render surface. |
 | `@sandom/glint/raster-stream-client` | The Glint client, which draws the frames of a server. |

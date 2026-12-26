@@ -1,6 +1,6 @@
 {
   "name": "@sandom/glint",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Glint implementation: the Glint server, client, clip recorder and clip player on Sandom, with the Glint core.",
   "type": "module",
   "license": "AGPL-3.0-or-later",
@@ -27,6 +27,6 @@
     "./reduce-core": "./tools/reduce-core.js"
   },
   "peerDependencies": {
-    "sandom": "0.9.0"
+    "sandom": "0.10.0"
   }
 }

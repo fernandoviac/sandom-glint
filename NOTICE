@@ -30,4 +30,24 @@ Copyright 2010 The Crimson Text Project Authors
 (https://github.com/googlefonts/Crimson). Crimson Text is licensed under the
 SIL Open Font License, Version 1.1. See docs/legal/OFL-1.1.txt.
 
+The clips test/fixtures/content-kinds.glint, canvas-2d.glint,
+paint-kinds.glint, svg-paths.glint, glyph-kinds.glint, colr-glyphs.glint,
+scrolling.glint, configuration.glint and image-kinds.glint are output of
+the Glint implementation. They hold font data of these fonts, which keep
+their own licenses:
+
+- Inter, Crimson Text, IBM Plex Mono, Comfortaa, Noto Sans Hebrew and the
+  Noto Color Emoji subsets (COLRv1, CBDT and sbix): SIL Open Font License,
+  Version 1.1. See docs/legal/OFL-1.1.txt.
+- Twemoji Mozilla: the emoji art is Copyright Twitter, Inc. and other
+  contributors, licensed under the Creative Commons Attribution 4.0
+  International License. See docs/legal/CC-BY-4.0.txt.
+- The COLRv1 test glyphs of googlefonts/color-fonts
+  (test_glyphs-glyf_colr_1.ttf): Apache License, Version 2.0.
+
+The provenance and the copyright notices of these font files are in
+docs/legal/fonts.md of the Sandom repository. Each other clip of
+test/fixtures/ is a copy of one of these clips with a few bytes changed,
+and has the licenses of that clip.
+
 The name Glint and the Sandom names are not licensed by these grants.

@@ -26,6 +26,7 @@ import { DomCore } from "sandom/src/dom-wasm/core.js";
 import { createSceneRendererRuntime } from "sandom/src/scene-renderer.js";
 import { layoutConstant } from "sandom/src/wasm/layout-table.js";
 import { remoteRasterError } from "./raster-stream-error.js";
+import { createDrawingRenderer } from "./raster-drawing.js";
 import { connectRemoteRaster } from "./raster-stream-client.js";
 import { clipSegments } from "./raster-clip.js";
 
@@ -37,20 +38,28 @@ const SEGMENT_END_MODES = new Map(["stop", "loop", "continue"].map((name) =>
   [name, layoutConstant(`REMOTE_RASTER_CLIP_SEGMENT_END_${name.toUpperCase()}`)]));
 
 // Opens the clip `bytes` and draws its first frame. `onFrame(result,
-// { time, sequence })` receives each drawn frame: the render() result
-// (pixels or a GPU texture, by `readback`) and its presentation time in
-// microseconds. `segmentEnd` is what the player does when the clip plays
+// { time, sequence, configuration })` receives each drawn frame: the
+// render() result (pixels or a GPU texture, by `readback`), its
+// presentation time in microseconds, and the Configuration it was drawn at
+// (connectRemoteRaster), whose `page` names the page of a paged document
+// that the frame shows. `segmentEnd` is what the player does when the clip plays
 // to the end of a segment (sandom-glint docs/clips.md, "Segment ends"):
 // "stop" pauses on the segment's last frame, "loop" plays the segment
 // again from its start, and "continue" plays on into the next segment. A
 // clip without segments is one segment. `requestFrame` and `cancelFrame`
 // are the display's frame callbacks (requestAnimationFrame in a page), and
-// `now` its clock in milliseconds. `graphicsDevice` is the GPU device of
+// `now` its clock in milliseconds. `tile`, a rectangle of the clip's
+// viewport (CSS px, { x, y, width, height }), draws only that part of each
+// frame, on a target of its device pixels: a frame larger than the GPU's
+// largest texture draws in tiles, one player for each. `graphicsDevice` is the GPU device of
 // the player's runtime (null for Sandom's default). `runtime` is a
 // renderer runtime (createSceneRendererRuntime) that plays clip after
 // clip: its compiled shaders and pipelines serve each clip, and the player
-// leaves it open at close. Without it, the player makes a runtime of its
-// own and releases it at close.
+// leaves it open at close. Each connection's client releases the fonts,
+// images and color glyph slots it installed when the connection closes
+// (at close, and at each seek), so the runtime returns to the same
+// resourceCounts() after each clip. Without it, the player makes a runtime
+// of its own and releases it at close.
 export async function openGlintClip(bytes, {
   onFrame,
   onFailure = (error) => globalThis.reportError(error),
@@ -58,6 +67,7 @@ export async function openGlintClip(bytes, {
   graphicsDevice = null,
   runtime = null,
   readback = "none",
+  tile = null,
   now = () => performance.now(),
   requestFrame = (callback) => globalThis.requestAnimationFrame(callback),
   cancelFrame = (request) => globalThis.cancelAnimationFrame(request),
@@ -72,7 +82,13 @@ export async function openGlintClip(bytes, {
     throw new TypeError("openGlintClip takes a runtime or a graphicsDevice; the runtime has its own device");
   }
   runtime ??= await createSceneRendererRuntime({ core: new DomCore(), graphicsDevice });
-  const release = () => ownsRuntime ? runtime.releaseRenderContexts() : undefined;
+  // The document drawings of every connection of the clip: a seek draws a
+  // drawing that an earlier connection drew without drawing it again.
+  const drawings = createDrawingRenderer({ graphicsDevice });
+  const release = async () => {
+    await drawings.close();
+    if (ownsRuntime) await runtime.releaseRenderContexts();
+  };
   const engine = runtime.assetIdentities.engine;
   const { exports } = engine;
   const clip = exports.remote_raster_clip_reader_create();
@@ -102,11 +118,11 @@ export async function openGlintClip(bytes, {
   const segments = clipSegments(engine, clip);
   const hostTime = () => now() * 1000;
 
-  // The current connection: `send` gives its client a message, `client`
-  // resolves to the client, and `times` holds the presentation time of
-  // each frame it received, by sequence. A new connection starts once the
-  // one before it has closed, so that one client draws at a time; its
-  // messages wait until then.
+  // The client of the clip's connections: `send` gives it a message, and
+  // `times` holds the presentation time of each frame of its current
+  // connection, by sequence. A Hello after the first (a seek) restarts the
+  // client on a new connection, which keeps the resources that its
+  // keyframe point reads (connectRemoteRaster's restart()).
   let connection = null;
   let failure = null;
   let closed = false;
@@ -116,34 +132,44 @@ export async function openGlintClip(bytes, {
     onFailure(error);
   };
   function connect() {
-    const previous = connection;
+    if (connection !== null) {
+      connection.times.clear();
+      connection.restart();
+      return;
+    }
     const waiting = [];
     const times = new Map();
-    const entry = { send: (data) => waiting.push(data), times, client: null };
-    const start = previous === null ? Promise.resolve() : previous.client.then((earlier) => earlier.close());
-    entry.client = start.then(() => {
-      const listeners = [];
-      const socket = {
-        binaryType: "arraybuffer",
-        addEventListener(type, listener) {
-          if (type === "message") listeners.push(listener);
-        },
-        // The client's Hello and Acknowledges need no answer: the clip
-        // holds the server's side.
-        send() {},
-        close() {},
-      };
-      const client = connectRemoteRaster(socket, {
-        runtime,
-        readback,
-        codecs: codec,
-        onFrame: (result, frame) => onFrame(result, { time: times.get(frame.sequence), sequence: frame.sequence }),
-        onFailure: fail,
-      });
+    // Before the client exists, the messages and the restarts (null) wait
+    // in order.
+    const entry = { send: (data) => waiting.push(data), restart: () => waiting.push(null), times, client: null };
+    const listeners = [];
+    const socket = {
+      binaryType: "arraybuffer",
+      addEventListener(type, listener) {
+        if (type === "message") listeners.push(listener);
+      },
+      // The client's Hello and Acknowledges need no answer: the clip
+      // holds the server's side.
+      send() {},
+      close() {},
+    };
+    entry.client = connectRemoteRaster(socket, {
+      runtime,
+      readback,
+      tile,
+      codecs: codec,
+      drawDrawing: drawings.draw,
+      onFrame: (result, frame) => onFrame(result, { time: times.get(frame.sequence), sequence: frame.sequence, configuration: frame.configuration }),
+      onFailure: fail,
+    }).then((client) => {
       entry.send = (data) => {
         for (const listener of listeners) listener({ data });
       };
-      for (const data of waiting.splice(0)) entry.send(data);
+      entry.restart = () => client.restart();
+      for (const data of waiting.splice(0)) {
+        if (data === null) entry.restart();
+        else entry.send(data);
+      }
       return client;
     });
     entry.client.catch(fail);
@@ -197,8 +223,13 @@ export async function openGlintClip(bytes, {
     // The segments of the clip, { name, time } with the start time of
     // each in microseconds; none for a clip without Segment records.
     segments,
-    // The CSS size of the clip's viewport, the space of press().
-    viewport: Object.freeze({ width: exports.remote_raster_clip_viewport(clip, 0), height: exports.remote_raster_clip_viewport(clip, 1) }),
+    // The CSS size of the clip's viewport, the space of press(), and its
+    // device scale.
+    viewport: Object.freeze({
+      width: exports.remote_raster_clip_viewport(clip, 0),
+      height: exports.remote_raster_clip_viewport(clip, 1),
+      deviceScale: exports.remote_raster_clip_viewport(clip, 2),
+    }),
     // The current presentation time in microseconds.
     get currentTime() {
       return exports.remote_raster_clip_advance(clip, hostTime());

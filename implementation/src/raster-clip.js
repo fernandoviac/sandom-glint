@@ -30,6 +30,11 @@ import { layoutConstant } from "sandom/src/wasm/layout-table.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 import { createRemoteRasterServer } from "./raster-stream-server.js";
 
+
+// The document drawing of a drawing frame, for a host that has no
+// recorder when Sandom plans an SVG image (src/raster-stream-server.js).
+export { recordDocumentDrawing } from "./raster-stream-server.js";
+
 const CODEC_NONE = layoutConstant("REMOTE_RASTER_CODEC_NONE");
 const CODEC_NAMES = new Map([["ZSTD", "zstd"], ["DEFLATE_RAW", "deflate-raw"]]
   .map(([constant, name]) => [layoutConstant(`REMOTE_RASTER_CODEC_${constant}`), name]));
@@ -82,11 +87,13 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
     for (const listener of listeners.message) listener({ data: bytes.buffer });
   };
   const receiveSent = () => {
+    let frame = false;
     for (const bytes of sent.splice(0)) {
       const target = check(exports.remote_raster_clip_input(clip, bytes.length), "message input");
       memory().set(bytes, target);
-      check(exports.remote_raster_clip_receive(clip), "receive");
+      if (FRAME_KINDS.has(check(exports.remote_raster_clip_receive(clip), "receive"))) frame = true;
     }
+    return frame;
   };
   let finished = false;
   // Ends the clip with `write` (an export that finishes it), copies the
@@ -95,7 +102,6 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
     if (finished) throw new Error("A Glint clip recorder finishes once");
     finished = true;
     try {
-      receiveSent();
       const length = check(write(), operation);
       const pointer = exports.remote_raster_clip_bytes_pointer(clip);
       return memory().slice(pointer, pointer + length);
@@ -114,12 +120,101 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
   const connect = () => {
     if (connected) return;
     connected = true;
-    server.attach(socket);
+    // Each Delta of a clip comes from the frame before it: one frame in
+    // flight, which frame() acknowledges before the next render leaves.
+    server.attach(socket, { framesInFlight: 1 });
     toServer(hello);
+  };
+  // The live surface that attach() gave the recorder, or null; the end of
+  // its frame listener (attach() with `now`), or null; and the first error
+  // of a frame that the listener recorded, or null.
+  let attached = null;
+  let stopListening = null;
+  let frameFailure = null;
+  // The last render of `surface` as a Frame record at `timeMicroseconds`;
+  // false when the render changed nothing and sent no frame.
+  // The time of the last Frame record, or −1, and its surface.
+  let lastTime = -1;
+  let lastSurface = null;
+  const recordFrame = (timeMicroseconds, surface) => {
+    connect();
+    receiveSent();
+    const length = check(exports.remote_raster_clip_frame(clip, timeMicroseconds, surface.root._coreHandle,
+      surface.presentedFrame?.geometryHandle ?? 0n), `frame at ${timeMicroseconds} µs`);
+    if (length === 0) return false;
+    lastTime = timeMicroseconds;
+    lastSurface = surface;
+    toServer(message(length));
+    if (exports.remote_raster_clip_keyframe_due(clip) === 1) server.requireKeyframe(socket);
+    return true;
   };
 
   return Object.freeze({
     onRasterPlan: server.onRasterPlan,
+
+    // The presentation time of the last frame in microseconds, or −1.
+    get lastFrameTime() {
+      return lastTime;
+    },
+
+    // Records the live render surface `surface` from now on, as a surface
+    // created with onRasterPlan is recorded: the surface gives its frames
+    // to the recorder (setRasterPlanRecorder), renders once with its plan,
+    // and that render becomes a frame at `time` microseconds: 0, the first
+    // frame, by default. A render of an unchanged surface prepares no
+    // raster plan, so that render is forced. After a detach() the clip goes
+    // on from another surface, such as the new surface of a new document,
+    // with a later `time`.
+    //
+    // With `now`, a function that gives the time in whole microseconds of
+    // the clip, the recorder records each later frame that the surface
+    // presents (surface.onFrame), at `now()` and at least 1 µs after the
+    // frame before it. Each render that the server sends must become a
+    // frame before the next, so a surface that renders on its own schedule
+    // takes `now`. Without it, the page calls frame() after each render.
+    async attach(surface, { time = 0, now = null } = {}) {
+      checkSurface(surface, "attach()");
+      if (finished) throw new Error("A Glint clip recorder attaches to no surface after finish()");
+      if (attached !== null) throw new Error("A Glint clip recorder records one surface; detach() it first");
+      // A surface takes a recorder between frames: a frame that its own
+      // schedule started ends first.
+      await surface.whenIdle();
+      surface.setRasterPlanRecorder(server.onRasterPlan);
+      attached = surface;
+      if (now === null) {
+        await surface.renderNow({ force: true });
+        if (!recordFrame(time, surface)) throw new Error("The forced render of the attached surface sent no frame");
+        return;
+      }
+      // Each frame from the forced render on, the forced render at `time`.
+      // A listener of the surface reports its own error; the error of a
+      // frame stops the recording of this surface and goes to the next
+      // frame() or finish().
+      const startedAt = lastTime;
+      stopListening = surface.onFrame(() => {
+        if (attached !== surface || frameFailure !== null) return;
+        const at = lastTime === startedAt ? time : Math.max(lastTime + 1, now());
+        try {
+          recordFrame(at, surface);
+        } catch (error) {
+          frameFailure = error;
+          throw error;
+        }
+      });
+      await surface.renderNow({ force: true });
+      if (frameFailure !== null) throw frameFailure;
+      if (lastTime === startedAt) throw new Error("The forced render of the attached surface sent no frame");
+    },
+
+    // Gives the surface of attach() its frames again and records no more of
+    // them. The clip stays open for finish().
+    detach() {
+      if (attached === null) throw new Error("A Glint clip recorder detaches only after attach()");
+      stopListening?.();
+      stopListening = null;
+      attached.setRasterPlanRecorder(null);
+      attached = null;
+    },
 
     // Starts the segment `name` at the next frame, which becomes a
     // keyframe point (docs/clips.md, "Segments"). A segment name has 1 to
@@ -142,19 +237,53 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
     frame(timeMicroseconds, surface) {
       if (finished) throw new Error("A Glint clip recorder records no frame after finish()");
       checkSurface(surface, "frame()");
-      connect();
-      receiveSent();
-      const length = check(exports.remote_raster_clip_frame(clip, timeMicroseconds, surface.root._coreHandle,
-        surface.presentedFrame?.geometryHandle ?? 0n), `frame at ${timeMicroseconds} µs`);
-      if (length === 0) return false;
-      toServer(message(length));
-      if (exports.remote_raster_clip_keyframe_due(clip) === 1) server.requireKeyframe(socket);
-      return true;
+      return recordFrame(timeMicroseconds, surface);
     },
 
-    // Resolves to the clip's bytes, and releases the recorder.
-    async finish() {
-      return close("finish", () => exports.remote_raster_clip_finish(clip));
+    // Releases the recorder without a clip, such as after a failed attach
+    // or frame: it detaches from its surface first.
+    abandon() {
+      if (finished) throw new Error("A Glint clip recorder finishes once");
+      finished = true;
+      stopListening?.();
+      stopListening = null;
+      try {
+        if (attached !== null) attached.setRasterPlanRecorder(null);
+      } finally {
+        attached = null;
+        socket.close();
+        exports.remote_raster_clip_destroy(clip);
+      }
+    },
+
+    // Resolves to the clip's bytes, and releases the recorder. `duration`
+    // is the time in whole microseconds at which the clip ends: the last
+    // frame shows until then (docs/clips.md, "Header"). It is at or after
+    // the presentation time of the last frame, which it is when omitted. A
+    // cyclic animation recorded over one cycle ends at the cycle's length,
+    // so that a loop shows its last frame for its full time.
+    //
+    // A render that the server sent and no frame() took, such as one that
+    // a surface presented after detach(), becomes a frame at `duration`, or
+    // 1 µs after the frame before it.
+    async finish({ duration } = {}) {
+      if (frameFailure !== null) throw frameFailure;
+      return close("finish", () => {
+        let end = duration ?? -1;
+        if (receiveSent()) {
+          const time = Math.max(end, lastTime + 1);
+          const length = exports.remote_raster_clip_frame(clip, time, lastSurface.root._coreHandle,
+            lastSurface.presentedFrame?.geometryHandle ?? 0n);
+          if (length < 0) return length;
+          lastTime = time;
+          end = time;
+          // The writer holds the frame's Acknowledge until it leaves.
+          toServer(message(length));
+        }
+        return end < 0 || exports.remote_raster_clip_set_duration(clip, end) > 0
+          ? exports.remote_raster_clip_finish(clip)
+          : -1;
+      });
     },
 
     // Renders `surface` once and resolves to a still: a clip whose one
@@ -168,8 +297,10 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
       if (finished) throw new Error("A Glint clip recorder finishes once");
       await surface.renderNow({ force: true });
       connect();
-      return close("still", () => exports.remote_raster_clip_still(clip, surface.root._coreHandle,
-        surface.presentedFrame?.geometryHandle ?? 0n));
+      return close("still", () => {
+        receiveSent();
+        return exports.remote_raster_clip_still(clip, surface.root._coreHandle, surface.presentedFrame?.geometryHandle ?? 0n);
+      });
     },
   });
 }
@@ -288,4 +419,93 @@ export function openRemoteRasterClip(core, bytes) {
       exports.remote_raster_clip_destroy(clip);
     },
   });
+}
+
+const KIND_HELLO = layoutConstant("REMOTE_RASTER_KIND_HELLO");
+const KIND_CONFIGURATION = layoutConstant("REMOTE_RASTER_KIND_CONFIGURATION");
+const KIND_IMAGE = layoutConstant("REMOTE_RASTER_KIND_IMAGE");
+const KIND_IMAGE_RELEASE = layoutConstant("REMOTE_RASTER_KIND_IMAGE_RELEASE");
+const KIND_VARIATION = layoutConstant("REMOTE_RASTER_KIND_VARIATION");
+// The streams of a frame (docs/streams.md).
+const FRAME_STREAMS = 6;
+
+// The digest of each frame of the clip `bytes` of codec none: resolves to
+// [{ time, digest }] in clip order, `digest` a hex SHA-256. `engine` is the
+// renderer core with the Glint parts of a client runtime
+// (runtime.assetIdentities.engine). A frame's digest covers the frame's six
+// streams after a client applied it, and every resource message of the
+// clip before it, in order. Two frames with one digest draw the same pixels
+// on one client, so a comparison of two recordings need not draw them.
+// Frames that draw the same pixels can have different digests: a resource
+// sent in another order, or streams that differ in bytes alone.
+export async function frameDigests(engine, bytes) {
+  const { exports } = engine;
+  const reader = openRemoteRasterClip(engine, bytes);
+  const state = exports.remote_raster_endpoint_create();
+  const check = (value, operation) => {
+    if (value < 0) throw remoteRasterError(exports, state, `Glint frame digests: ${operation}`);
+    return value;
+  };
+  const memory = () => new Uint8Array(engine.memory.buffer);
+  const sha256 = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  const hex = (digest) => Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  try {
+    if (reader.codec !== CODEC_NONE) throw new Error("Glint frame digests read a clip of codec none");
+    exports.remote_raster_hello(state, CODEC_NONE);
+    // The digest of the resource messages so far, chained.
+    let resources = new Uint8Array(32);
+    const digests = [];
+    for (let message = reader.next(); message !== null; message = reader.next()) {
+      const { kind, bytes: messageBytes, time } = message;
+      const frame = time !== null;
+      if (!frame && kind !== KIND_HELLO) {
+        const chained = new Uint8Array(32 + messageBytes.length);
+        chained.set(resources);
+        chained.set(messageBytes, 32);
+        resources = await sha256(chained);
+      }
+      // The input can grow the memory: its view follows it.
+      const target = check(exports.remote_raster_input(state, messageBytes.length), "message input");
+      memory().set(messageBytes, target);
+      check(exports.remote_raster_receive(state, messageBytes.length), "receive");
+      if (kind === KIND_HELLO) {
+        check(exports.remote_raster_codec_accept(state), "codec");
+        continue;
+      }
+      if (kind === KIND_CONFIGURATION || kind === KIND_IMAGE_RELEASE) continue;
+      // Codec none: the compressed part is the payload. Every message but a
+      // Variation has one, also an empty one, such as a Font message that
+      // shares the file of an earlier font (the specification, "Compressed
+      // parts"): its empty payload replaces the payload before it.
+      if (kind !== KIND_VARIATION) {
+        const compressedLength = exports.remote_raster_received_compressed_length(state);
+        const pointer = exports.remote_raster_received_compressed_pointer(state);
+        const compressed = memory().slice(pointer, pointer + compressedLength);
+        const target = exports.remote_raster_decompressed_input(state, compressed.length);
+        memory().set(compressed, target);
+      }
+      if (kind === KIND_IMAGE) continue;
+      check(exports.remote_raster_apply(state), `apply of message kind ${kind}`);
+      if (!frame) continue;
+      // The resources' digest, then each stream's length and bytes.
+      const streams = Array.from({ length: FRAME_STREAMS }, (_, stream) => {
+        const pointer = exports.remote_raster_stream_pointer(state, stream);
+        return memory().slice(pointer, pointer + exports.remote_raster_stream_length(state, stream));
+      });
+      const input = new Uint8Array(32 + streams.reduce((sum, stream) => sum + 4 + stream.length, 0));
+      const view = new DataView(input.buffer);
+      input.set(resources);
+      let at = 32;
+      for (const stream of streams) {
+        view.setUint32(at, stream.length, true);
+        input.set(stream, at + 4);
+        at += 4 + stream.length;
+      }
+      digests.push({ time, digest: hex(await sha256(input)) });
+    }
+    return digests;
+  } finally {
+    exports.remote_raster_endpoint_destroy(state);
+    reader.close();
+  }
 }

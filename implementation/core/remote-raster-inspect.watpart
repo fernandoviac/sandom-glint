@@ -1,5 +1,5 @@
   ;; Inspection of Glint clips and frames (sandom-glint
-  ;; plans/PLAN-glint-player-and-editor.md, "Inspection records"). A host
+  ;; implementation/editor/README.md, "Inspection records"). A host
   ;; that shows a clip asks for rows: the records of the clip, the records
   ;; of the six streams of the frame that a client endpoint received last,
   ;; with the byte span of each and the resources that it reads, and the
@@ -49,7 +49,8 @@
       "\2d\01\07\08reserved" "\34\04\06\06affine" "\4c\02\00\0fscrollReference"
     "\04\02\09push-clip" "\00\01\00\06opcode" "\02\02\00\0aentryCount"
     "\04\01\08pop-clip" "\00\01\00\06opcode"
-    "\54\02\0efilter-segment" "\00\01\00\04kind" "\04\04\14\06values"
+    "\54\05\0efilter-segment" "\00\01\00\04kind" "\01\01\00\05input" "\02\01\00\0bsecondInput"
+      "\03\01\00\06output" "\04\04\14\06values"
     "\18\05\0apush-group" "\00\01\00\06opcode" "\01\01\00\05flags" "\02\02\00\0csegmentCount" "\04\01\00\09composite"
       "\14\04\00\05alpha"
     "\04\01\09pop-group" "\00\01\00\06opcode"
@@ -76,13 +77,13 @@
       "\10\01\00\08pathKind" "\11\01\03\08reserved"
     "\06"
     "\01\07entries" "\01\08segments" "\00\09transform" "\00\08gradient" "\00\06shadow" "\00\09borderBox"
-    "\11"
+    "\13"
     "\05Hello" "\0dConfiguration" "\04Font" "\05Image" "\0dImage release" "\04Path" "\08Keyframe" "\05Delta"
     "\0bAcknowledge" "\05Input" "\04Size" "\0eDocument state" "\06Glyphs" "\0bColor glyph" "\0cTake control" "\04Role"
-    "\09Variation"
+    "\09Variation" "\0bCanvas data" "\06Canvas"
     "\06"
     "\06Header" "\08Resource" "\05Frame" "\05Index" "\07Segment" "\08Hotspots")
-  (global $GLINT_INSPECT_TABLE_LENGTH i32 (i32.const 2387))
+  (global $GLINT_INSPECT_TABLE_LENGTH i32 (i32.const 2440))
   (global $glintInspectTable (mut i32) (i32.const 0))
 
   ;; The layouts of the table, by number.
@@ -358,7 +359,8 @@
   ;; their messages in clip order: font n is the (n + 1)-th Font message,
   ;; slot n the (n + 1)-th Color glyph message, key n the n-th Variation
   ;; message. An image or a path is the last Image or Path message of its
-  ;; kind and index.
+  ;; kind and index; an image of kind 0 can be the last Canvas message of
+  ;; its index.
   (func $glintInspectSource (param $clip i32) (param $space i32) (param $kind i32) (param $index i32) (result i32)
     (local $base i32) (local $resources i32) (local $count i32) (local $entry i32) (local $offset i32) (local $message i32)
     (local $messageKind i32) (local $seen i32) (local $found i32) (local $wanted i32) (local $cursor i32) (local $body i32)
@@ -389,6 +391,11 @@
       (br_if $done (i32.ge_u (local.get $offset) (local.get $cursor)))
       (local.set $message (call $remoteRasterClipMessageBody (i32.add (local.get $base) (local.get $offset))))
       (local.set $messageKind (i32.load8_u (local.get $message)))
+      (if (i32.and (i32.and (i32.eq (local.get $messageKind) (global.get $REMOTE_RASTER_KIND_CANVAS))
+            (i32.eq (local.get $wanted) (global.get $REMOTE_RASTER_KIND_IMAGE)))
+          (i32.and (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_DECODED))
+            (i32.eq (i32.load align=1 (call $remoteRasterClipMessageBody (local.get $message))) (local.get $index))))
+        (then (local.set $found (local.get $offset))))
       (if (i32.eq (local.get $messageKind) (local.get $wanted))
         (then
           (if (i32.or (i32.eq (local.get $wanted) (global.get $REMOTE_RASTER_KIND_IMAGE))
@@ -662,7 +669,7 @@
     (i32.const 1))
 
   ;; Writes the rows of the frame that the client endpoint $state received
-  ;; last, in its streams of format 8: the commands with their segments,
+  ;; last, in its streams of format 16: the commands with their segments,
   ;; entries and extensions, then the records of streams 1 to 5, each with
   ;; its origin and the references it makes, then the operations of a
   ;; Delta. The sources of the references are the

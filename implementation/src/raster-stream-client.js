@@ -12,14 +12,34 @@
 // `readback`) and the frame's sequence and configuration. A Promise that it
 // returns delays the Acknowledge until it settles, so the server's next
 // frame follows the presentation. `onDocumentState(record)` receives each
-// state record of the document (Sandom's src/dom/worker-input.js). `onRole(session)`
-// receives each Role message: `{ role: "controller" | "viewer", clients }`.
-// Only the controller's input reaches the document; `takeControl()` makes
-// this client the controller.
+// state record of the document (Sandom's src/dom/worker-input.js).
+// `onSession(session)` receives each Session state message:
+// `{ role: "controller" | "viewer", clients, grants, viewport }`, the grants a
+// BigInt of the bits of GRANT (sandom-glint docs/specification.md, "Grants"),
+// the viewport `{ width, height }` of the client's render target.
+// Only the controller's input reaches the document. `takeControl()` makes
+// this client the controller, `requestControl()` asks the controller for
+// control, and `answerControl(request, accept)` answers the Control
+// request that `onControlRequest(request)` receives. `onRefused(bit)`
+// receives the grant bit of each Refused message. `shareFolder(handle,
+// { writable })` shares a FileSystemDirectoryHandle with a server that
+// grants Folder read; the client answers each Folder request from it until
+// `stopSharingFolder()` (docs/specification.md, "Shared folders").
+// `onFolderRequest(request)` hears each Folder request that it answered.
 //
 // In a page, `input` is the port that bindWorkerInput(canvas) returns: the
 // page's input records and sizes go to the server, and the document's
 // state records come back to it.
+//
+// `drawing` (bytes) makes the client of one document drawing (sandom-glint
+// docs/resources.md, "Document drawing (data kind 3)"): its endpoint
+// starts with codec none and sends no Hello, and it receives the messages
+// of the drawing as the server's (src/raster-drawing.js). `fontFile(
+// identity)` gives the bytes of a font file that the drawing names as
+// Canvas data of the connection that carries it. `drawDrawing(
+// payload, identity)` gives the image entry of each document drawing that
+// the connection receives; without it, the client draws them with a
+// renderer of its own (createDrawingRenderer), which it closes at close.
 //
 // The renderer core makes every decision about a message. This module
 // copies bytes, runs zstd, and calls the renderer.
@@ -29,7 +49,10 @@ import { SAMPLE_TYPES } from "sandom/src/image-data.js";
 import { createSceneRendererRuntime } from "sandom/src/scene-renderer.js";
 import { colorRuntime } from "sandom/src/wasm/color-runtime.js";
 import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { createCanvasHoldings } from "./raster-canvas.js";
+import { createDrawingRenderer } from "./raster-drawing.js";
 import { remoteRasterError } from "./raster-stream-error.js";
+import { FOLDER_STATUS, answerFolderRequest, folderShareName } from "./glint-folder.js";
 import { readDocumentStateRecord, writeInputRecord } from "./raster-records.js";
 
 // The codecs this host decompresses, by codec bit: the Compression Streams
@@ -57,11 +80,27 @@ if (hasStreamFormat("zstd")) {
   DECOMPRESS.set(layoutConstant("REMOTE_RASTER_CODEC_ZSTD"), (bytes) => zlib.zstdDecompressSync(bytes));
 }
 const ACCEPTED_CODECS = [...DECOMPRESS.keys()].reduce((bits, codec) => bits | codec, 0);
+const FONT_SOURCE_CANVAS_DATA = layoutConstant("REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA");
 
 const KIND = Object.freeze(Object.fromEntries(
-  ["HELLO", "CONFIGURATION", "FONT", "GLYPHS", "COLOR_GLYPH", "IMAGE", "IMAGE_RELEASE", "PATH", "KEYFRAME", "DELTA", "DOCUMENT_STATE", "ROLE", "VARIATION"]
+  ["HELLO", "CONFIGURATION", "FONT", "GLYPHS", "COLOR_GLYPH", "IMAGE", "IMAGE_RELEASE", "PATH", "KEYFRAME", "DELTA", "DOCUMENT_STATE", "SESSION_STATE", "VARIATION",
+    "CANVAS_DATA", "CANVAS", "REFUSED", "CONTROL_REQUEST", "FOLDER_REQUEST"]
     .map((name) => [name, layoutConstant(`REMOTE_RASTER_KIND_${name}`)]),
 ));
+
+// The bit of each grant of a Session state message (sandom-glint
+// docs/specification.md, "Grants"), as a BigInt.
+export const GRANT = Object.freeze(Object.fromEntries(
+  [["takeControl", "TAKE_CONTROL"], ["requestControl", "REQUEST_CONTROL"], ["input", "INPUT"], ["paste", "PASTE"],
+    ["copyOut", "COPY_OUT"], ["upload", "UPLOAD"], ["download", "DOWNLOAD"], ["folderRead", "FOLDER_READ"],
+    ["folderWrite", "FOLDER_WRITE"], ["seeParticipants", "SEE_PARTICIPANTS"]]
+    .map(([key, name]) => [key, BigInt(layoutConstant(`REMOTE_RASTER_GRANT_${name}`))]),
+));
+
+// Whether the grants `grants` (a BigInt) hold the grant of bit `bit`.
+export function granted(grants, bit) {
+  return ((grants >> bit) & 1n) === 1n;
+}
 
 // The name of `value` in the color runtime enumeration `name`.
 function enumName(name, value) {
@@ -73,7 +112,10 @@ function enumName(name, value) {
 export async function connectRemoteRaster(socket, {
   onFrame,
   onDocumentState = null,
-  onRole = null,
+  onSession = null,
+  onRefused = null,
+  onControlRequest = null,
+  onFolderRequest = null,
   input = null,
   // Receives the first failure: a message the client cannot apply, or the
   // server closing the connection.
@@ -83,6 +125,13 @@ export async function connectRemoteRaster(socket, {
   // The codec bits this client offers; by default every codec the host
   // decompresses.
   codecs = ACCEPTED_CODECS,
+  drawing = null,
+  fontFile = null,
+  drawDrawing = null,
+  // A rectangle of each frame's visible rectangle (CSS px, { x, y, width,
+  // height }) that the client draws instead of the whole frame, on a target
+  // of its device pixels (Sandom's renderPlanInputs), or null.
+  tile = null,
 } = {}) {
   if (typeof onFrame !== "function") throw new TypeError("connectRemoteRaster takes an onFrame(result, frame) function");
   // The server sends at once; messages wait until the runtime exists.
@@ -94,9 +143,11 @@ export async function connectRemoteRaster(socket, {
   // server's indices. The client releases a runtime it made at close.
   const ownsRuntime = runtime === null;
   runtime ??= await createSceneRendererRuntime({ core: new DomCore() });
+  const drawings = drawDrawing === null ? createDrawingRenderer() : null;
+  drawDrawing ??= drawings.draw;
   const engine = runtime.assetIdentities.engine;
   const exports = engine.exports;
-  const state = exports.remote_raster_endpoint_create();
+  let state = exports.remote_raster_endpoint_create();
   const memory = () => new Uint8Array(engine.memory.buffer);
   const check = (value, operation) => {
     if (value < 0 || value === 0 && operation.endsWith("input")) throw remoteRasterError(exports, state, operation);
@@ -126,10 +177,34 @@ export async function connectRemoteRaster(socket, {
     memory().set(bytes, target);
   };
   const pathDefinitions = new Map();
+  // The Path message bytes of each definition; after restart(), the
+  // definitions of the connection before with theirs: a new connection that
+  // sends the same bytes at an index keeps that definition, so the renderer
+  // sees its paths unchanged and keeps what it drew of them.
+  const pathMessages = new Map();
+  let retiredPaths = null;
+  // The plan images of the connection (Image and Canvas messages), by
+  // engine index: close releases each.
+  const planImages = new Set();
+  // The message of each plan image of an Image message, by engine index;
+  // after restart(), the plan images of the connection before, which a new
+  // connection keeps when it sends the same Image message at that index,
+  // until its first frame releases the others.
+  const imageMessages = new Map();
+  let retiredImages = null;
+  // The Canvas data, the 2D canvases and the document drawings of the
+  // connection.
+  const canvases = createCanvasHoldings(drawDrawing);
+  const receivedIdentity = () => {
+    const pointer = exports.remote_raster_received_identity(state);
+    return memory().slice(pointer, pointer + 32);
+  };
   let configuration = null;
-  // The newest Role message.
+  // The newest Session state message.
   let session = null;
   let failure = null;
+  // The folder that the user shares: { handle, writable }, or null.
+  let sharedFolder = null;
   let work = Promise.resolve();
 
   function readConfiguration() {
@@ -141,6 +216,9 @@ export async function connectRemoteRaster(socket, {
       visibleRectangle: Object.freeze({ x: field(4), y: field(5), width: field(6), height: field(7) }),
       background: Object.freeze({ r: field(8), g: field(9), b: field(10), a: field(11) }),
       textThickening: Object.freeze({ lightInk: field(12), darkInk: field(13) }),
+      // The page shown and the page count; 0 and 0 for a continuous
+      // document.
+      page: Object.freeze({ index: field(14), count: field(15) }),
     });
   }
 
@@ -204,11 +282,14 @@ export async function connectRemoteRaster(socket, {
   }
 
   async function drawFrame() {
-    check(exports.remote_raster_frame_decode(state), "frame decode");
-    const sequence = exports.remote_raster_sequence(state);
+    // The runtime decodes the frame when its turn comes: the frames of the
+    // runtime's other clients share its engine's glyph buffer.
     const frame = {
       configuration,
-      commandRevision: exports.remote_raster_command_revision(state),
+      decode: () => check(exports.remote_raster_frame_decode(state), "frame decode"),
+      get commandRevision() {
+        return exports.remote_raster_command_revision(state);
+      },
       pointer: (stream) => exports.remote_raster_plan_stream_pointer(state, stream),
       length: (stream) => exports.remote_raster_plan_stream_length(state, stream),
       pathDefinition(pathIndex) {
@@ -217,8 +298,23 @@ export async function connectRemoteRaster(socket, {
         return definition;
       },
       readback,
+      tile,
     };
     const result = await runtime.renderPlanInputs(frame);
+    const sequence = exports.remote_raster_sequence(state);
+    // The first frame of a connection after restart() read every resource
+    // that it keeps: the others of the connection before go.
+    retiredPaths = null;
+    if (retiredImages !== null) {
+      for (const imageIndex of retiredImages) {
+        runtime.setPlanImage(imageIndex, null);
+        imageMessages.delete(imageIndex);
+      }
+      retiredImages = null;
+      canvases.releaseRetired();
+      exports.remote_raster_endpoint_release_retired(state);
+      runtime.releaseRetiredGlyphAtlases();
+    }
     await onFrame(result, { sequence, configuration });
     socket.send(message(exports.remote_raster_acknowledge(state, sequence), "acknowledge"));
   }
@@ -243,6 +339,19 @@ export async function connectRemoteRaster(socket, {
     }
     if (kind === KIND.FONT) {
       await decompress("font");
+      // A font of a drawing whose file is Canvas data: the payload is the
+      // whole file, which the connection that carries the drawing holds.
+      if (field(1) === FONT_SOURCE_CANVAS_DATA >>> 0) {
+        const pointer = field(5);
+        const identity = memory().slice(pointer, pointer + 32);
+        if (fontFile === null) {
+          throw new Error(`The remote raster server sent a Font message that names font file ${identity.toHex()} of Canvas ` +
+            "data outside a document drawing (error 37)");
+        }
+        const file = fontFile(identity);
+        const target = check(exports.remote_raster_decompressed_input(state, file.length), "font file input");
+        memory().set(file, target);
+      }
       check(exports.remote_raster_apply(state), "font");
       return null;
     }
@@ -258,17 +367,51 @@ export async function connectRemoteRaster(socket, {
       const pathIndex = exports.remote_raster_resource_index(state);
       await decompress("path");
       check(exports.remote_raster_apply(state), "path");
-      pathDefinitions.set(pathIndex, readPathDefinition(payload().slice()));
+      const bytes = payload().slice();
+      const retired = retiredPaths?.get(pathIndex);
+      const kept = retired !== undefined && sameBytes(retired.bytes, bytes) ? retired.definition : null;
+      pathDefinitions.set(pathIndex, kept ?? readPathDefinition(bytes));
+      pathMessages.set(pathIndex, bytes);
       return null;
     }
     if (kind === KIND.IMAGE) {
       const imageIndex = exports.remote_raster_resource_index(state);
+      const kept = retiredImages?.has(imageIndex) && sameBytes(imageMessages.get(imageIndex), bytes);
+      retiredImages?.delete(imageIndex);
+      planImages.add(imageIndex);
+      if (kept) return null;
       await decompress("image");
+      canvases.release(imageIndex);
       runtime.setPlanImage(imageIndex, readImage());
+      imageMessages.set(imageIndex, bytes);
       return null;
     }
     if (kind === KIND.IMAGE_RELEASE) {
-      runtime.setPlanImage(exports.remote_raster_resource_index(state), null);
+      const imageIndex = exports.remote_raster_resource_index(state);
+      runtime.setPlanImage(imageIndex, null);
+      canvases.release(imageIndex);
+      planImages.delete(imageIndex);
+      retiredImages?.delete(imageIndex);
+      imageMessages.delete(imageIndex);
+      return null;
+    }
+    // Canvas data joins the connection's holdings once the core checked
+    // it; a Canvas installs the bitmap of a held command list.
+    if (kind === KIND.CANVAS_DATA) {
+      const dataKind = field(0);
+      await decompress("canvas data");
+      check(exports.remote_raster_apply(state), "canvas data");
+      await canvases.add(dataKind, receivedIdentity(), payload().slice());
+      return null;
+    }
+    if (kind === KIND.CANVAS) {
+      check(exports.remote_raster_apply(state), "canvas");
+      const imageIndex = exports.remote_raster_resource_index(state);
+      const { entry, adopted } = canvases.canvas(imageIndex, receivedIdentity(), retiredImages?.has(imageIndex) === true);
+      retiredImages?.delete(imageIndex);
+      imageMessages.delete(imageIndex);
+      if (!adopted) runtime.setPlanImage(imageIndex, entry);
+      planImages.add(imageIndex);
       return null;
     }
     if (kind === KIND.KEYFRAME || kind === KIND.DELTA) {
@@ -293,12 +436,44 @@ export async function connectRemoteRaster(socket, {
       undrawn = queuedFrames > 0;
       return undrawn ? null : drawFrame;
     }
-    if (kind === KIND.ROLE) {
+    if (kind === KIND.SESSION_STATE) {
       session = Object.freeze({
-        role: field(0) === layoutConstant("REMOTE_RASTER_ROLE_CONTROLLER") ? "controller" : "viewer",
+        role: field(0) === 1 ? "controller" : "viewer",
         clients: field(1),
+        grants: BigInt(field(2)) | (BigInt(field(3)) << 32n),
+        viewport: Object.freeze({ width: field(4), height: field(5) }),
       });
-      onRole?.(session);
+      onSession?.(session);
+      return null;
+    }
+    if (kind === KIND.REFUSED) {
+      onRefused?.(BigInt(field(0)));
+      return null;
+    }
+    if (kind === KIND.CONTROL_REQUEST) {
+      onControlRequest?.(field(0));
+      return null;
+    }
+    if (kind === KIND.FOLDER_REQUEST) {
+      const pointer = exports.remote_raster_received_compressed_pointer(state);
+      const tail = memory().slice(pointer, pointer + exports.remote_raster_received_compressed_length(state));
+      const pathLength = field(5);
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      const request = {
+        request: field(0), operation: field(1), offset: field(2) + field(3) * 2 ** 32, length: field(4),
+        path: decoder.decode(tail.subarray(0, pathLength)), data: tail.subarray(pathLength),
+      };
+      if (request.operation === 4) request.to = decoder.decode(request.data);
+      const folder = sharedFolder;
+      const answering = folder === null
+        ? Promise.resolve({ status: FOLDER_STATUS.notShared, data: new Uint8Array() })
+        : answerFolderRequest(folder.handle, folder.writable, request);
+      answering.then(({ status, data }) => {
+        if (failure !== null || closing) return;
+        socket.send(folderMessage(data, (target) => exports.remote_raster_folder_answer(state, request.request, status, target, data.length),
+          "folder answer"));
+        onFolderRequest?.({ ...request, status });
+      }).catch(fail);
       return null;
     }
     if (kind === KIND.DOCUMENT_STATE) {
@@ -354,7 +529,38 @@ export async function connectRemoteRaster(socket, {
   socket.addEventListener("close", (event) => {
     if (!closing) fail(new Error(`The remote raster server closed the connection: code ${event.code}, reason "${event.reason}"`));
   });
-  socket.send(message(exports.remote_raster_hello(state, codecs), "hello"));
+  if (drawing === null) {
+    socket.send(message(exports.remote_raster_hello(state, codecs), "hello"));
+  } else {
+    // A drawing's messages follow a Hello of codec none; the core splits
+    // the payload into its messages.
+    exports.remote_raster_drawing_start(state);
+    codecDecompress = DECOMPRESS.get(exports.remote_raster_codec(state));
+    const at = exports.abi_malloc(Math.max(1, drawing.length));
+    if (at === 0) throw new RangeError(`The Glint core could not allocate ${drawing.length} bytes for a document drawing`);
+    const messages = [];
+    try {
+      memory().set(drawing, at);
+      for (let offset = 0; offset < drawing.length;) {
+        const size = exports.remote_raster_message_size(state, at + offset, drawing.length - offset);
+        if (size <= 0) throw remoteRasterError(exports, state, `document drawing message at byte ${offset} of ${drawing.length}`);
+        messages.push(memory().slice(at + offset, at + offset + size).buffer);
+        offset += size;
+      }
+    } finally {
+      exports.abi_free(at);
+    }
+    for (const data of messages) deliver(data);
+  }
+
+  // A message whose bytes after its fields are `tail`: the tail goes to the
+  // core's compressed input, which the core keeps while `write(target)`
+  // writes the message.
+  const folderMessage = (tail, write, operation) => {
+    const target = tail.length === 0 ? 0 : check(exports.remote_raster_compressed_input(state, tail.length), `${operation} input`);
+    memory().set(tail, target);
+    return message(write(target), operation);
+  };
 
   // A page message of the worker input protocol, as one Input record.
   const sendInput = (data) => socket.send(writeInputRecord(engine, state, data));
@@ -372,11 +578,38 @@ export async function connectRemoteRaster(socket, {
     // A page message of the worker input protocol (Sandom's src/dom/worker-input.js).
     sendInput,
     resize,
-    // Asks the server for control of the document; a Role message follows.
+    // Takes control of the document; a Session state message follows.
     takeControl() {
       socket.send(message(exports.remote_raster_take_control(state), "take control"));
     },
-    // The newest Role message: `{ role, clients }`, or null before the first.
+    // Asks the controller for control of the document.
+    requestControl() {
+      socket.send(message(exports.remote_raster_request_control(state), "request control"));
+    },
+    // Answers the controller's Control request `request`.
+    answerControl(request, accept) {
+      socket.send(message(exports.remote_raster_control_answer(state, request, accept ? 1 : 0), "control answer"));
+    },
+    // Shares the folder of FileSystemDirectoryHandle `handle`; `writable`
+    // lets the server change it. A later share replaces it.
+    shareFolder(handle, { writable = false } = {}) {
+      const name = new TextEncoder().encode(folderShareName(handle));
+      socket.send(folderMessage(name, (target) => exports.remote_raster_folder_shared(state, writable ? 1 : 0, target, name.length),
+        "folder shared"));
+      sharedFolder = { handle, writable };
+    },
+    // Stops sharing the folder.
+    stopSharingFolder() {
+      if (sharedFolder === null) return;
+      sharedFolder = null;
+      socket.send(message(exports.remote_raster_folder_closed(state), "folder closed"));
+    },
+    // The shared folder: { handle, writable }, or null.
+    get sharedFolder() {
+      return sharedFolder;
+    },
+    // The newest Session state message: `{ role, clients, grants, viewport }`, or
+    // null before the first.
     get session() {
       return session;
     },
@@ -384,16 +617,58 @@ export async function connectRemoteRaster(socket, {
       return failure;
     },
     settled: () => work,
-    // Returns a promise that settles once the endpoint and, for a runtime
-    // the client made, its render contexts and devices are released.
+    // Starts a new connection of the server on this client, as a clip
+    // player does at a seek (sandom-glint docs/clips.md, "Seeking"): the
+    // messages that follow start with the server's Hello. The resources of
+    // the connection before stay until the first frame of the new one: an
+    // Image message at the same index with the same bytes, the Canvas data
+    // and the canvases of the same identities, and the engine fonts of the
+    // same files keep theirs, and the first frame releases the others.
+    restart() {
+      work = work.then(() => {
+        if (failure !== null || closing) return;
+        state = exports.remote_raster_endpoint_restart(state);
+        codecDecompress = null;
+        configuration = null;
+        retiredPaths = new Map([...pathDefinitions].map(([pathIndex, definition]) =>
+          [pathIndex, { definition, bytes: pathMessages.get(pathIndex) }]));
+        pathDefinitions.clear();
+        pathMessages.clear();
+        waiting = null;
+        undrawn = false;
+        retiredImages = new Set(planImages);
+        planImages.clear();
+        canvases.retire();
+      });
+    },
+    // Returns a promise that settles once the connection's resources, the
+    // endpoint and, for a runtime the client made, its render contexts and
+    // devices are released: the plan images it set, and in the engine the
+    // fonts it registered and the Color glyph slots it installed
+    // (remote_raster_endpoint_destroy) with the glyph atlases of the fonts
+    // that the release freed, so a runtime plays connection after
+    // connection without growth (runtime.resourceCounts()).
     close() {
       closing = true;
       socket.close();
       input?.close();
       // A message in progress finishes first; later messages skip.
-      work = work.then(() => exports.remote_raster_endpoint_destroy(state));
+      work = work.then(() => {
+        for (const imageIndex of [...planImages, ...(retiredImages ?? [])]) runtime.setPlanImage(imageIndex, null);
+        planImages.clear();
+        retiredImages = null;
+        imageMessages.clear();
+        canvases.close();
+        exports.remote_raster_endpoint_destroy(state);
+        runtime.releaseRetiredGlyphAtlases();
+      });
+      if (drawings !== null) work = work.then(() => drawings.close());
       if (ownsRuntime) work = work.then(() => runtime.releaseRenderContexts());
       return work;
     },
   });
+}
+
+function sameBytes(left, right) {
+  return left !== undefined && left.length === right.length && left.every((value, index) => value === right[index]);
 }

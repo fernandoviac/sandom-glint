@@ -1,6 +1,6 @@
 # Glint resources
 
-**Status:** NORMATIVE for format version 8. This document is part of
+**Status:** NORMATIVE for format version 16. This document is part of
 [the Glint stream format specification](specification.md). It defines the
 identity of each resource, the bytes of the resource messages and the
 work that a client does to install each resource.
@@ -17,23 +17,49 @@ its compressed part after decompression. The error codes are those of
 | --- | --- | --- | --- |
 | Font number | 0 to 511 | Text `font` (u16), glyph row `font` (u16), Glyphs `font` (u32), Color glyph `font` and its path row `font` (u32) | Font (3): font n is the n-th Font message of the connection |
 | Variation key | 1 to 255; 0 is no key | Text `variationKey`, glyph row `variationKey` | Variation (17): key n is the n-th Variation message of the connection |
-| Image index, kind 0 (decoded image) | 0 to 32767 | Image `image` (u16) with `kind` 0 | Image (4), entry kind 0 |
+| Image index, kind 0 (decoded image, canvas or document drawing) | 0 to 32767 | Image `image` (u16) with `kind` 0 | Image (4), entry kind 0, or Canvas (19) |
 | Image index, kind 1 (color glyph bitmap) | 0 to 16383 | Image `image` (u16) with `kind` 1 | Image (4), entry kind 1 |
 | Path index, kind 0 (SVG path) | 0 to 32767 | SVG path `path` (u16) with `kind`, path-mask `path` (u32) with `pathKind`, path row `path` (u32) with `pathKind` | Path (6), path kind 0 |
 | Path index, kind 1 (color glyph layer) | 0 to 16383 | as above | Path (6), path kind 1: the connection numbers these indices in the order of their first Path message |
 | Path index, kind 2 (text stroke) | 0 to 16380 | as above | Path (6), path kind 2 |
 | Color glyph cache slot | 0 to 16127 | Color glyph command `slot` (u16) | Color glyph (14): the n-th Color glyph message of the connection installs cache slot n |
 | Color glyph path slot | 0 to 16383 | the FILL and PUSH_MASK operations of a color glyph program | Color glyph (14) path rows: the n-th path row of the connection installs path slot n |
+| Canvas data identity | 32 bytes: the SHA-256 of the payload | Canvas (19), and the source and font rows of a command list | Canvas data (18) |
 
 Each kind has its own index space, from 0. A record names an image index
 or a path index together with its kind. An index outside the space of its
 kind is error 18 in a command of stream 0, error 21 in a path row of
-stream 5 and error 23 in an Image, Image release or Path message.
+stream 5 and error 23 in an Image, Image release, Path or Canvas message.
+A writer gives each index its number by "Numbering for a writer". A
+canvas, a document drawing and a decoded image share the index space of
+kind 0: an Image message of kind 0 and a Canvas message replace each
+other at one index.
 
 A color glyph path slot is defined only by its path row (font, glyph,
 box). A path index of kind 1 is defined only by its Path message (path
 text). The two identities are independent: path index n of kind 1 and
 path slot n are not related.
+
+### Lifetimes
+
+The resources of a connection live until the connection closes. A client
+whose renderer serves connection after connection releases, when a
+connection closes, what that connection installed: one registration of
+each font instance, its color glyph cache slots and path slots, its
+images and canvases, its Canvas data and its path definitions. The
+renderer then holds what it held before the connection.
+
+A client can keep one file for the Font messages of one font file in
+several connections: the file identity of a Font message with file
+source 0xFFFFFFFF names the whole file, and an installed file of the same
+length and identity is that file; the instance registers on it. Equal
+skeletons with other identities are other files. The Glyphs messages of
+each connection then write ranges into the shared file. A range whose
+bytes differ from nonzero bytes that the file holds at its offset is
+inconsistent data, error 17 with the range length as its value and the
+file offset as its offset. Bytes that the file does not hold yet are 0,
+so a range that the file holds already, or holds in part, is equal where
+the file holds it.
 
 ### Order of the resource messages
 
@@ -44,8 +70,12 @@ from the last one, Font messages in increasing font number, Variation
 messages in increasing key, Glyphs messages, Color glyph messages in the
 order in which stream 0 first draws each slot (so in increasing cache
 slot), Path messages in the order of the path rows of stream 5
-(increasing path kind, then path index), Image messages, and Image
-release messages.
+(increasing path kind, then path index), the Image and Canvas messages
+of the frame's image commands in increasing image kind, then image index,
+each Canvas message after the Canvas data messages of its list ("Canvas
+data (18)"), then the Image messages of the color picker planes in
+increasing `n`, and Image release messages in increasing image kind, then
+image index.
 
 A writer can send the resource messages of a frame in another order,
 with these conditions:
@@ -58,6 +88,8 @@ with these conditions:
 - A Path message of kind 1 names an index that an earlier Path message
   of kind 1 named, or the next index.
 - Each message precedes the frame that reads it.
+- A Canvas data message precedes each command list and each Canvas
+  message that names it.
 
 The client numbers the cache slots, the path slots and the path indices
 of kind 1 in arrival order. A client that skips or reorders these
@@ -78,7 +110,8 @@ accepts every number that the "Client accepts" column permits.
 | Color glyph cache slot | From 0, in the order in which stream 0 first draws each slot. | Slot n is the n-th Color glyph message (error 18 for a slot without a message). |
 | Color glyph path slot | From 0, in the order of the path rows of the Color glyph messages. | Path slot n is the n-th path row. |
 | Path index of kind 1 | From 0, in the order of the first Path message of each layer path. | Any index in the space of kind 1 that a Path message defined. |
-| Image index of kind 0 or 1, path index of kind 0 or 2 | The writer's choice, in the space of the kind. A decoded image of a color picker plane is `0x7F00 + n` ("Color picker planes" in [the streams](streams.md)). | Any index in the space of its kind (errors 18, 21 and 23). The writer can use an index again after an Image release, or replace its image with a new Image message. |
+| Path index of kind 0 or 2 | From 0 for each kind, in the order of first use: the SVG path commands and the path-mask clip entries of stream 0 in stream order, then the path rows of stream 5, frame after frame. | Any index in the space of its kind (errors 18, 21 and 23). A new Path message of an index replaces its definition. |
+| Image index of kind 0 or 1 | From 0 for each kind, in the order of first use: the image commands of stream 0 in stream order, frame after frame. The rule covers every image index of kind 0 or 1 that a command or a message carries; only a decoded image of a color picker plane is `0x7F00 + n` ("Color picker planes" in [the streams](streams.md)). | Any index in the space of its kind (errors 18, 21 and 23). An index can name an image again after an Image release, and a new Image or Canvas message of an index replaces its image. |
 
 A number of the first group stays valid for the rest of the connection:
 no message removes a font, a variation key, a cache slot, a path slot or
@@ -86,10 +119,19 @@ a layer path. A writer therefore sends each of these resources once. The
 numbers of a frame's scroll entries, gradient stops and scrollbar groups
 belong to the frame ([the streams](streams.md), streams 2, 3 and 4).
 
+An image or path number of the canonical rule names the writer's
+resource that first took it for the rest of the connection: a later
+Image or Path message for that resource, after a change of its pixels or
+its definition, keeps the number, and an Image release frees no number.
+The numbers never come from the places where a writer's renderer keeps
+its resources (Sandom's engine slots, which garbage collection frees and
+gives again), so two writers of equal frames write equal numbers however
+their renderers placed the resources.
+
 ## Configuration (2)
 
 A Configuration message gives the raster target of the frames that follow
-it. It has no compressed part. The body is 53 bytes.
+it. It has no compressed part. The body is 61 bytes.
 
 | Offset | Size | Type | Field | Meaning |
 | --- | --- | --- | --- | --- |
@@ -104,8 +146,10 @@ it. It has no compressed part. The body is 53 bytes.
 | 29 | 16 | f32[4] | background | The color that fills the raster target before the first command of each frame, red, green, blue, alpha, in the color encoding of [the streams](streams.md). 0, 0, 0, 0 is transparent; the commands then paint every pixel that shows. |
 | 45 | 4 | f32 | light-ink thickening | Device px that each glyph edge of light text moves outward. 0 or more and finite. |
 | 49 | 4 | f32 | dark-ink thickening | Device px that each glyph edge of dark text moves outward. 0 or more and finite. |
+| 53 | 4 | u32 | page index | The page of a paged document that the frames show, from 0. 0 for a continuous document. |
+| 57 | 4 | u32 | page count | The pages of a paged document at the frame's page height. 0 for a continuous document. |
 
-A body shorter than 53 bytes is error 3. The client moves each glyph edge
+A body shorter than 61 bytes is error 3. The client moves each glyph edge
 outward by `mix(dark ink, light ink, luma of the text color)` device px;
 0 and 0 draw the exact outlines.
 
@@ -126,13 +170,14 @@ number.
 | Offset | Size | Type | Field | Meaning |
 | --- | --- | --- | --- | --- |
 | 0 | 4 | u32 | face index | The face in a `ttcf` collection; 0 for a file with one face. |
-| 4 | 4 | u32 | file source | 0xFFFFFFFF: the payload starts a new file. Another value: the number of an earlier font whose file has the same bytes; it must be less than the number of this font, else error 8. |
+| 4 | 4 | u32 | file source | 0xFFFFFFFF: the payload starts a new file. 0xFFFFFFFE, only in a document drawing: the file is the font file of Canvas data (data kind 0) whose identity is the file identity, and the payload is empty. Another value: the number of an earlier font whose file has the same bytes; it must be less than the number of this font, else error 8. |
 | 8 | 4 | u32 | file length | The byte length of the font file. 0 when the file source is an earlier font. |
-| 12 | 2 | u16 | axis count | The number of axis records. |
-| 14 | 6 × count | records | axes | For each axis: `tag` (u32, the `fvar` tag) and `coordinate` (i16, F2Dot14, −16384 to 16384). |
-| 14 + 6 × count | — | bytes | compressed part | The payload: file ranges. |
+| 12 | 32 | bytes | file identity | The SHA-256 (FIPS 180-4) of the whole font file. 32 zero bytes when the file source is an earlier font. |
+| 44 | 2 | u16 | axis count | The number of axis records. |
+| 46 | 6 × count | records | axes | For each axis: `tag` (u32, the `fvar` tag) and `coordinate` (i16, F2Dot14, −16384 to 16384). |
+| 46 + 6 × count | — | bytes | compressed part | The payload: file ranges. |
 
-A body shorter than 14 bytes or than its axis records is error 3. A
+A body shorter than 46 bytes or than its axis records is error 3. A
 connection has at most 512 fonts (see "Limits" in [the
 specification](specification.md)).
 
@@ -289,7 +334,9 @@ and for each component glyph of `g`, the payload holds:
 The glyphs of a frame are the glyph IDs of its text commands (without
 65535) and the glyphs of the path slots of the color glyph cache slots
 that it draws. The client writes the ranges into the file of the font.
-All the instances on the file then read the new bytes.
+All the instances on the file then read the new bytes. A range whose bytes differ
+from nonzero bytes that the file holds at its offset is error 17 (see
+"Lifetimes").
 
 A writer can send any number of Glyphs messages for one file, and any
 ranges of the file in them; the canonical writer sends one message for
@@ -344,7 +391,7 @@ error 3:
 
 ### Program operations
 
-The operation encoding of this section is part of format 8.
+The operation encoding of this section is part of format 16.
 
 Each operation starts with a u32 header: bits 0 to 7 the code, bits 8 to
 31 the byte length of the operation with the header. The program space P
@@ -470,7 +517,7 @@ later (61 bytes before the compressed part):
 | 22 | 4 | f32 | whole pixel | 1: the origin x snaps to a whole device pixel (`sbix`); 0: to a quarter device pixel (`CBDT`). |
 
 The enumeration values of the tables are the values of the format. The
-white point is D65. Format 8 carries no ICC profile, and no
+white point is D65. Format 10 carries no ICC profile, and no
 transfer function needs one. A server whose image has an ICC transfer
 function reports error 22. A client that receives an enumeration value
 outside its table reports error 22.
@@ -650,3 +697,259 @@ non-scaling stroke with a gradient paint is a producer error.
 The client stores the definition by path kind and path index and replaces
 an earlier one. The path atlas reads the definition of each path row of
 stream 5.
+## Canvas data (18)
+
+A Canvas data message installs one font file, one image or one command
+list that a 2D canvas needs, or one document drawing of an SVG image. Its
+identity is the SHA-256 (FIPS 180-4) of its payload. A client holds each
+Canvas data by its identity and its data kind until the connection
+closes. A command list names the other data by identity, and a Canvas
+message names a command list or a document drawing by identity.
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 32 | bytes | identity | The SHA-256 of the payload. |
+| 32 | 1 | u8 | data kind | 0 font file, 1 image, 2 command list, 3 document drawing. Else error 36, with the offset 0xFFFFFFFF and the kind as the value. |
+| 33 | — | bytes | compressed part | The payload of the data kind. |
+
+A body shorter than 33 bytes is error 3. The client computes the SHA-256
+of the payload; another value than the identity is error 37, with the
+offset 0 and the value 0xFFFFFFFF. A Canvas data message of an identity
+and a data kind that the client holds changes nothing. The offsets of the
+errors of this section are byte offsets in the payload.
+
+### Font file (data kind 0)
+
+The payload is the whole font file: every byte of the file, also of a
+collection file with more than one face. An empty payload is error 36
+with the offset 0 and the value 0. A font row of a command list names the
+face and the instance.
+
+### Image (data kind 1)
+
+The payload is a 35-byte header, then the pixel bytes. The enumerations
+are those of "Image (4)", and the pixel bytes follow its rules.
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 4 | u32 | width | Pixels, 1 or more. |
+| 4 | 4 | u32 | height | Pixels, 1 or more. |
+| 8 | 4 | u32 | row stride | Bytes from the start of a row to the start of the next row. |
+| 12 | 1 | u8 | channel layout | As in "Image (4)". |
+| 13 | 1 | u8 | sample type | As in "Image (4)". |
+| 14 | 1 | u8 | bits per sample | As in "Image (4)". |
+| 15 | 1 | u8 | alpha mode | As in "Image (4)". |
+| 16 | 1 | u8 | transfer function | As in "Image (4)". |
+| 17 | 1 | u8 | primaries | As in "Image (4)". |
+| 18 | 8 | f64 | gamma | The exponent of transfer function 2; else NaN. |
+| 26 | 8 | f64 | reference white luminance | cd/m². |
+| 34 | 1 | u8 | canvas tone mapping | 1: standard tone mapping (a float16 image); else 0. |
+| 35 | — | bytes | pixels | Exactly `row stride × height` bytes. |
+
+A width or a height of 0, an enumeration value outside its table, a row
+stride below `width × channels × sample bytes` or not a multiple of the
+sample bytes, and another pixel length are error 36. The value is the
+field, or the payload length for the pixel length.
+
+### Command list (data kind 2)
+
+A command list is the drawing of one 2D canvas: the commands that the
+canvas recorded since its bitmap was last blank, with the records that
+the commands read. A list starts with a 52-byte header:
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 4 | u32 | record version | 1: the records of "Command records". |
+| 4 | 4 | u32 | width | The bitmap width in pixels, 1 or more. |
+| 8 | 4 | u32 | height | The bitmap height in pixels, 1 or more. |
+| 12 | 1 | u8 | bitmap format | 0: 8-bit unsigned normalized samples; 1: float16 samples. |
+| 13 | 1 | u8 | color space | 0 srgb, 1 display-p3. |
+| 14 | 1 | u8 | opaque | 1: the canvas has no alpha (`alpha: false`); else 0. |
+| 15 | 1 | u8 | reserved | 0. |
+| 16 | 24 | u32[6] | span lengths | The byte lengths of the six spans, in span order. |
+| 40 | 4 | u32 | source count | The source rows. |
+| 44 | 4 | u32 | font count | The font rows. |
+| 48 | 4 | u32 | pixel block count | The pixel blocks. |
+
+The six spans follow the header, in this order, then the source rows,
+the font rows and the pixel blocks:
+
+| Span | Record size | Content |
+| --- | --- | --- |
+| 0 commands | 128 | The commands, in the order of the calls. |
+| 1 geometry | 8 | The vertices (two f32) of the paths, strokes and glyph runs. |
+| 2 clip entries | 32 | The clip entries of the commands. |
+| 3 masks | 32 | The clip masks. |
+| 4 mask geometry | 8 | The vertices of the clip masks. |
+| 5 paints | 16 | The gradient, pattern, shadow and filter blocks (four f32 each). |
+
+A source row is 33 bytes: its kind (u8: 0 none, 1 image, 2 command list,
+3 document drawing), then the identity of the image, the command list or
+the document drawing (32 bytes, zero for kind 0). A document drawing
+source is an SVG image that the canvas draws. A command that draws an image, a canvas, an `ImageBitmap` or a
+pattern names its source row by index.
+
+A font row is 72 bytes:
+
+| Offset | Size | Type | Field |
+| --- | --- | --- | --- |
+| 0 | 32 | bytes | the identity of the font file |
+| 32 | 4 | u32 | face index |
+| 36 | 4 | u32 | units per em |
+| 40 | 8 | f64 | weight |
+| 48 | 8 | f64 | width (`wdth` coordinate) |
+| 56 | 8 | f64 | slant (`slnt` coordinate) |
+| 64 | 8 | f64 | optical size |
+
+A glyph run command names its font row by index.
+
+A pixel block is the data of one `putImageData()` call: its width and
+height (2 × u32), its format (u8: 0 four 8-bit samples, 1 four float16
+samples for each pixel), then `width × height` pixels of straight
+(unpremultiplied) red, green, blue and alpha, rows from the top. A
+command names its pixel block by index.
+
+The payload ends after the last pixel block. These layouts are error 36:
+another record version, a width or a height of 0, a bitmap format, a
+color space or an opaque byte outside its values, a reserved byte that is
+not 0, a span length that is not a multiple of its record size, a source
+kind above 3, a pixel block format above 1, and a payload whose length is
+not the sum of its parts. A source row of kind 1, 2 or 3 and a font row
+name data that the client holds: an image, a command list, a document
+drawing and a font file.
+Another name is error 37, with the data kind that the name needs as the
+value.
+
+A command list does not name itself, and it names only data that a
+Canvas data message installed before it. A client therefore draws the
+lists of the sources before the list that names them.
+
+#### Command records
+
+Record version 1 is the records of the 2D canvas core of
+[Sandom](https://sandom.dev/) whose record version (`RECORD_VERSION`) is
+1: the command record and its kinds, the geometry vertices, the clip
+entries, the masks and the paint blocks, as that core writes them and
+Sandom's 2D canvas rasterization reads them. A change of one of these records is
+a new record version. The client checks the layout of the list. A record
+that names a vertex, a clip entry, a mask, a paint block, a source row, a
+font row or a pixel block outside its list makes the drawing of the frame
+fail.
+
+### Document drawing (data kind 3)
+
+A document drawing is one frame of an image document, such as the SVG
+document of an SVG image (an `<img>`, a CSS background, mask or border
+image, a 2D canvas source or an SVG `<image>`). The server writes one
+drawing for each size and density at which a frame draws the image.
+
+The payload is the messages of the frame as a server writes them on a
+new connection after a Hello of codec none ("Codecs" in the
+specification), to the end of the payload:
+
+1. One Configuration (2). Its target width and height are the bitmap of
+   the drawing in pixels. Its background is the background of the
+   bitmap; an SVG image has a transparent background.
+2. The resource messages that the frame reads, in the order of "Order of
+   the resource messages": Font (3), Variation (17), Glyphs (13), Color
+   glyph (14), Path (6), Image (4), Canvas data (18) and Canvas (19).
+3. One Keyframe (7), the frame.
+
+The messages have the layouts of their kinds, and each compressed part is
+the payload itself (codec none). The numbers of the drawing (font
+numbers, variation keys, color glyph slots and path slots, image and path
+indices) are those of a connection of their own: they start at 0 and
+are not the numbers of the connection that carries the drawing. A
+drawing can hold drawings of its own as Canvas data and Canvas messages.
+
+A drawing carries no font file. Each Font message of a new file has the
+file source 0xFFFFFFFE and an empty payload: its file identity names the
+whole font file as Canvas data of data kind 0, which the connection that
+carries the drawing installed before it ("Order of the Canvas data"). A
+drawing that it holds names its font files the same way. The drawing has
+no Glyphs message, as the client has each whole file. A command list and a
+drawing that use one font file name the same Canvas data, so the
+connection sends the file once. A client applies a Font message of file
+source 0xFFFFFFFE with the bytes of that Canvas data as its file: a file
+identity that the connection does not hold as a font file, or a file of
+another length or SHA-256, is error 37 with the offset 12 and the value 0.
+
+These layouts are error 36. The offset is the byte offset of a message
+in the payload:
+
+- A message that the payload cuts. The value is the payload length.
+- A message of an unknown kind or with a varint longer than five bytes,
+  a first message that is not a Configuration, a later message that is
+  not a message of item 2 or a Keyframe, and a Keyframe that is not the
+  last message. The value is the kind of the message.
+
+A payload whose last message is not a Keyframe after a Configuration is
+error 36 with the payload length as the offset and 7 as the value.
+
+### Order of the Canvas data
+
+A writer sends the font files of a document drawing before the drawing,
+in the order of the Font messages of the drawing and of the drawings that
+it holds, and skips each identity that the client holds. It sends the data
+of a command list before the list, in this order, and skips each
+identity that the client holds:
+
+1. For each source row, in row order: the image; the font files of a
+   document drawing, then the drawing; or the data of the command list of
+   the source by these rules, then that list.
+2. For each font row, in row order: the font file.
+3. The list.
+
+This order is canonical: two writers that send equal lists send equal
+messages.
+
+### Client work
+
+The client draws a command list into a new bitmap of its width, height
+and bitmap format. The bitmap starts transparent black, or opaque black
+when the opaque byte is 1. The client draws each command in order, as
+Sandom's 2D canvas draws it: an image source in the color space of the
+list, a command list source as the bitmap that the list draws, and the
+glyphs of a glyph run from the face of its font row at the run's size.
+The bitmap holds premultiplied samples in the color space of the list,
+with the sRGB transfer function. A float16 bitmap keeps values outside 0
+to 1.
+
+The client draws a document drawing into a new bitmap of the size of its
+Configuration. It applies the messages of the drawing in order, with an
+endpoint of its own whose numbers start at 0, and checks each one as a
+message of a connection: an error of a message of the drawing is the
+error of the Canvas data message. It draws the Keyframe as it draws a
+frame of a connection, with the Configuration's background. The bitmap
+holds the samples that the client's render of the frame gives. An image
+source of a command list, and an Image command at the index of a Canvas
+message that names the drawing, draw that bitmap as an image. Sandom
+draws the frame with the renderer that rasters an SVG image of a local
+render, so the bitmap has the pixels of that raster.
+
+## Canvas (19)
+
+A Canvas message installs a 2D canvas or an SVG image at an image index
+of kind 0: the bitmap of a command list or of a document drawing. It
+replaces an image, a canvas or a drawing at that index. The body is 36
+bytes; another length is error 3.
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 4 | u32 | image index | 0 to 32767. Else error 23, with the offset 0. |
+| 4 | 32 | bytes | list | The identity of a command list or a document drawing that the client holds. Else error 37, with the offset 4 and the value 2. |
+
+An Image command of kind 0 at that index draws the bitmap of a document
+drawing as an image ("Client work" of "Canvas data (18)"). It draws the
+bitmap of a list as an image: premultiplied, with
+the primaries of the color space of the list and the sRGB transfer
+function, opaque when the opaque byte of the list is 1. A float16 bitmap
+draws as a float16 image with standard canvas tone mapping. An Image
+release of kind 0 at the index deletes the canvas.
+
+The server sends a Canvas message when a frame draws a canvas whose
+command list differs from the list that the client holds at its index,
+after the Canvas data of the list ("Order of the Canvas data"). It sends
+one when a frame draws an SVG image whose drawing differs from the
+drawing that the client holds at its index, after the Canvas data of the
+drawing.

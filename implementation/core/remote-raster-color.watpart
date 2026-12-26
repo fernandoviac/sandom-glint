@@ -286,6 +286,35 @@
         (i32.add (local.get $length) (i32.const 8)) (local.get $depth)))))
     (i32.const 1))
 
+  ;; Client: releases the cache slots and path slots that the connection
+  ;; installed (engine slots 0 to its counts): each slot's program copy and
+  ;; the references of its gradient stop sets go, its record is zero, the engine's counts return to 0 when the
+  ;; connection's slots were the last, and the slot epoch grows
+  ;; ($renderer_engine_colorGlyphSlotsChanged), so the GPU color layouts
+  ;; place and draw the slots of the next connection again.
+  (func $remoteRasterColorGlyphsRelease (param $state i32)
+    (local $slots i32) (local $paths i32) (local $slot i32) (local $record i32)
+    (local.set $slots (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount))))
+    (local.set $paths (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorPathCount))))
+    (if (i32.eqz (i32.or (local.get $slots) (local.get $paths))) (then (return)))
+    (block $slotsDone (loop $cacheSlots
+      (br_if $slotsDone (i32.ge_u (local.get $slot) (local.get $slots)))
+      (local.set $record (call $renderer_engine_ccSlotRecord (local.get $slot)))
+      (call $renderer_engine_cgProgramReleaseStops (i32.load offset=32 (local.get $record)))
+      (call $free (i32.load offset=32 (local.get $record)))
+      (memory.fill (local.get $record) (i32.const 0) (i32.const 64))
+      (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
+      (br $cacheSlots)))
+    (if (i32.eq (global.get $renderer_engine_ccSlotCount) (local.get $slots))
+      (then (global.set $renderer_engine_ccSlotCount (i32.const 0))))
+    (if (local.get $paths)
+      (then (memory.fill (global.get $renderer_engine_cgPathSlots) (i32.const 0) (i32.mul (local.get $paths) (i32.const 24)))))
+    (if (i32.eq (global.get $renderer_engine_cgPathCount) (local.get $paths))
+      (then (global.set $renderer_engine_cgPathCount (i32.const 0))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount)) (i32.const 0))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorPathCount)) (i32.const 0))
+    (call $renderer_engine_colorGlyphSlotsChanged))
+
   ;; Client: installs the received Color glyph message: the path slots of
   ;; its rows, then the cache slot with a copy of its program. The message
   ;; installs the next cache slot of the connection, and each row the next
@@ -402,7 +431,10 @@
         (global.set $renderer_engine_ccSlots (local.get $buffer))
         (global.set $renderer_engine_ccSlotCapacity (local.get $capacity))))
     (local.set $record (call $renderer_engine_ccSlotRecord (local.get $slot)))
-    (if (i32.load offset=32 (local.get $record)) (then (call $free (i32.load offset=32 (local.get $record)))))
+    (if (i32.load offset=32 (local.get $record))
+      (then
+        (call $renderer_engine_cgProgramReleaseStops (i32.load offset=32 (local.get $record)))
+        (call $free (i32.load offset=32 (local.get $record)))))
     (memory.fill (local.get $record) (i32.const 0) (i32.const 64))
     (i32.store (local.get $record) (i32.load (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
       (i32.mul (local.get $font) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE)))))

@@ -12,7 +12,7 @@
   ;; its records to a client endpoint, as a server gives them. The host
   ;; copies bytes into the spans these exports give and moves messages.
 
-  (global $REMOTE_RASTER_CLIP_VERSION i32 (i32.const 1))
+  (global $REMOTE_RASTER_CLIP_VERSION i32 (i32.const 2)) (; host ;)
   (global $REMOTE_RASTER_CLIP_RECORD_HEADER i32 (i32.const 1))
   (global $REMOTE_RASTER_CLIP_RECORD_RESOURCE i32 (i32.const 2))
   (global $REMOTE_RASTER_CLIP_RECORD_FRAME i32 (i32.const 3))
@@ -32,7 +32,7 @@
   ;; The largest presentation time: an f64 holds every microsecond to it.
   (global $remoteRasterClipTimeLimit f64 (f64.const 9007199254740992))
   ;; Clip errors (docs/clips.md, "Errors").
-  (global $REMOTE_RASTER_ERROR_CLIP_HEADER i32 (i32.const 24))
+  (global $REMOTE_RASTER_ERROR_CLIP_HEADER i32 (i32.const 24)) (; host ;)
   (global $REMOTE_RASTER_ERROR_CLIP_RECORD_KIND i32 (i32.const 25))
   (global $REMOTE_RASTER_ERROR_CLIP_ORDER i32 (i32.const 26))
   (global $REMOTE_RASTER_ERROR_CLIP_TIME i32 (i32.const 27))
@@ -45,7 +45,7 @@
   ;; Clip state, of a writer or a reader. The error fields are those of an
   ;; endpoint, so that remote_raster_error_code and its neighbours read
   ;; them. A span is three words: pointer, length, capacity.
-  (global $remoteRasterClipStateSize i32 (i32.const 304))
+  (global $remoteRasterClipStateSize i32 (i32.const 312))
   ;; Scratch bytes: a reader's frame message with its resource count after
   ;; a start at a keyframe point, or the body of an Index record.
   (global $remoteRasterClipOutput i32 (i32.const 28))
@@ -128,6 +128,12 @@
   ;; that it inspects (remote-raster-inspect.watpart).
   (global $remoteRasterClipInspectRows i32 (i32.const 280))
   (global $remoteRasterClipInspectOperations i32 (i32.const 292))
+  ;; The end time of the clip (f64, microseconds), at or after the
+  ;; presentation time of its last frame. Writer: the end that
+  ;; remote_raster_clip_set_duration gave (flags bit 4), else the last frame's
+  ;; time. Reader: the end time of the header, or the last frame's time in a
+  ;; clip that its writer did not finish.
+  (global $remoteRasterClipDuration i32 (i32.const 304))
 
   (func $remoteRasterClipCreate (result i32)
     (local $clip i32)
@@ -137,7 +143,7 @@
     (i32.store (i32.add (local.get $clip) (global.get $remoteRasterClipEndpoint)) (call $remoteRasterEndpointCreate))
     (local.get $clip))
 
-  (func (export "remote_raster_clip_destroy") (param $clip i32)
+  (func $remoteRasterClipDestroy (export "remote_raster_clip_destroy") (param $clip i32)
     (call $remoteRasterEndpointDestroy (i32.load (i32.add (local.get $clip) (global.get $remoteRasterClipEndpoint))))
     (call $free (i32.load (i32.add (local.get $clip) (global.get $remoteRasterClipBytes))))
     (call $free (i32.load (i32.add (local.get $clip) (global.get $remoteRasterClipPending))))
@@ -303,7 +309,7 @@
   ;; ---------------------------------------------------------------------
   ;; Writer.
 
-  (func (export "remote_raster_clip_writer_create") (result i32)
+  (func $remoteRasterClipWriterCreate (export "remote_raster_clip_writer_create") (result i32)
     (local $clip i32) (local $at i32)
     (local.set $clip (call $remoteRasterClipCreate))
     ;; The Header; the codec, the viewport, the duration and the index
@@ -351,7 +357,8 @@
 
   ;; Reads the message of the server in the input span. A resource message
   ;; waits for the next frame; a Keyframe or Delta waits for
-  ;; remote_raster_clip_frame; a Role or Document state message is not part
+  ;; remote_raster_clip_frame; a Session state, Refused, Control request,
+  ;; Folder request or Document state message is not part
   ;; of a clip. Returns the message kind, or -1.
   (func (export "remote_raster_clip_receive") (param $clip i32) (result i32)
     (local $endpoint i32) (local $input i32) (local $length i32) (local $kind i32) (local $codec i32) (local $flags i32)
@@ -373,8 +380,11 @@
           (global.get $remoteRasterClipHeaderCodec)) (local.get $codec))
         (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipFlags) (i32.or (local.get $flags) (i32.const 1)))
         (return (local.get $kind))))
-    (if (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_ROLE))
-          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_DOCUMENT_STATE)))
+    (if (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_SESSION_STATE))
+            (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_DOCUMENT_STATE)))
+          (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_REFUSED))
+              (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONTROL_REQUEST)))
+            (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FOLDER_REQUEST))))
       (then (return (local.get $kind))))
     (if (call $remoteRasterResourceKind (local.get $kind))
       (then
@@ -486,8 +496,25 @@
     (i32.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderHeight)) (i32.load offset=25 align=1 (local.get $body)))
     (i32.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderScale)) (i32.load offset=8 align=1 (local.get $body))))
 
+  ;; Sets the end time of the clip that the writer writes: $time
+  ;; microseconds, a whole number at or after the presentation time of the
+  ;; last frame when the clip finishes (docs/clips.md, "Header"). Returns 1,
+  ;; or -1 with error 27 for a time that is not a whole number of
+  ;; microseconds below the time limit.
+  (func (export "remote_raster_clip_set_duration") (param $clip i32) (param $time f64) (result i32)
+    (if (i32.or (i32.or (f64.ne (local.get $time) (local.get $time)) (f64.lt (local.get $time) (f64.const 0)))
+          (i32.or (f64.ge (local.get $time) (global.get $remoteRasterClipTimeLimit))
+            (f64.ne (local.get $time) (f64.trunc (local.get $time)))))
+      (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_TIME)
+        (call $remoteRasterClipLength (local.get $clip)) (i32.trunc_sat_f64_u (f64.div (local.get $time) (f64.const 1000)))))))
+    (f64.store (i32.add (local.get $clip) (global.get $remoteRasterClipDuration)) (local.get $time))
+    (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipFlags)
+      (i32.or (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipFlags)) (i32.const 16)))
+    (i32.const 1))
+
   ;; Finishes the clip: the Index record follows its last frame, and its
-  ;; header names its duration and the offset of its index. Returns the clip's
+  ;; header names its end time and the offset of its index. -1 with error 27
+  ;; for an end time before the last frame. Returns the clip's
   ;; length; the clip is at remote_raster_clip_bytes_pointer. -1 with error
   ;; 26 when a server message or a segment waits for its frame or the clip
   ;; has no frame, or error 35 for a hotspot whose target is not a segment
@@ -508,6 +535,17 @@
     (if (i32.eqz (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipFrameCount)))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_ORDER)
         (call $remoteRasterClipLength (local.get $clip)) (i32.const 0)))))
+    ;; The duration: the one that the host set, at or after the last frame,
+    ;; else the last frame's time. The hotspots' targets end there.
+    (if (i32.and (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipFlags)) (i32.const 16))
+      (then
+        (if (f64.lt (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration)))
+              (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+          (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_TIME)
+            (call $remoteRasterClipLength (local.get $clip))
+            (i32.trunc_sat_f64_u (f64.div (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))) (f64.const 1000))))))))
+      (else (f64.store (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))
+        (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))))
     (if (i32.lt_s (call $remoteRasterClipCheckTargets (local.get $clip)) (i32.const 0)) (then (return (i32.const -1))))
     ;; The Index record, at the offset that the header names.
     (local.set $offset (call $remoteRasterClipLength (local.get $clip)))
@@ -520,7 +558,7 @@
     (local.set $header (i32.load (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipBytes))))
     (i64.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderIndex)) (i64.extend_i32_u (local.get $offset)))
     (i64.store align=1 (i32.add (local.get $header) (global.get $remoteRasterClipHeaderDuration))
-      (i64.trunc_f64_u (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime)))))
+      (i64.trunc_f64_u (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration)))))
     (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipFlags)
       (i32.or (call $remoteRasterClipField (local.get $clip) (global.get $remoteRasterClipFlags)) (i32.const 2)))
     (call $remoteRasterClipLength (local.get $clip)))
@@ -564,10 +602,11 @@
 
   ;; The key of the resource that the resource message at $message
   ;; defines, when a later message of the same key replaces it: 0 the
-  ;; Configuration, then the image indices of entry kinds 0 and 1, then the
-  ;; path indices of path kinds 0 and 2. -1 for a resource that no later
-  ;; message replaces (a Font, Glyphs, Color glyph, Variation, a Path of
-  ;; kind 1, or an index outside its space, which the client refuses).
+  ;; Configuration, then the image indices of entry kinds 0 and 1 (a
+  ;; Canvas holds an index of kind 0), then the path indices of path kinds
+  ;; 0 and 2. -1 for a resource that no later message replaces (a Font,
+  ;; Glyphs, Color glyph, Variation, Canvas data, a Path of kind 1, or an
+  ;; index outside its space, which the client refuses).
   (func $remoteRasterClipResourceKey (param $message i32) (result i32)
     (local $kind i32) (local $body i32) (local $index i32) (local $indexKind i32) (local $images i32)
     (local.set $kind (i32.load8_u (local.get $message)))
@@ -577,6 +616,11 @@
     (local.set $indexKind (i32.load8_u offset=4 (local.get $body)))
     (local.set $images (i32.add (call $remoteRasterImageSpace (global.get $REMOTE_RASTER_IMAGE_DECODED))
       (call $remoteRasterImageSpace (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS))
+      (then
+        (if (i32.ge_u (local.get $index) (call $remoteRasterImageSpace (global.get $REMOTE_RASTER_IMAGE_DECODED)))
+          (then (return (i32.const -1))))
+        (return (i32.add (i32.const 1) (local.get $index)))))
     (if (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE))
           (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE_RELEASE)))
       (then
@@ -744,7 +788,7 @@
 
   ;; Checks the header and every record of the clip in the input span, and
   ;; positions the reader at the start. Returns 1, or -1 with the error.
-  (func (export "remote_raster_clip_open") (param $clip i32) (result i32)
+  (func $remoteRasterClipOpen (export "remote_raster_clip_open") (param $clip i32) (result i32)
     (local $base i32) (local $length i32) (local $at i32) (local $index i32) (local $kind i32) (local $read i64)
     (local $body i32) (local $bodyLength i32) (local $message i32) (local $messageKind i32) (local $time i64) (local $last i32)
     (local $codec i32) (local $indexAt i32) (local $headerIndex i64) (local $expected i32) (local $expectedLength i32)
@@ -870,6 +914,13 @@
     (if (i32.ne (i32.load8_u (i32.add (local.get $base) (local.get $last))) (global.get $REMOTE_RASTER_CLIP_RECORD_FRAME))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_ORDER) (local.get $last)
         (i32.load8_u (i32.add (local.get $base) (local.get $last)))))))
+    ;; The last segment, which a hotspot can target, ends at the duration of
+    ;; the header in a clip with an index (checked below), else at the last
+    ;; frame.
+    (f64.store (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))
+      (if (result f64) (local.get $indexAt)
+        (then (f64.convert_i64_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration)))))
+        (else (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))))
     (if (i32.lt_s (call $remoteRasterClipCheckTargets (local.get $clip)) (i32.const 0)) (then (return (i32.const -1))))
     (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipRecordsEnd)
       (select (local.get $indexAt) (local.get $length) (local.get $indexAt)))
@@ -886,14 +937,19 @@
           (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_INDEX)
             (global.get $remoteRasterClipHeaderIndex) (i32.wrap_i64 (local.get $headerIndex))))))
         (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipFlags) (i32.const 1))
+        (f64.store (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))
+          (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
         (return (call $remoteRasterClipRewind (local.get $clip)))))
-    ;; The header names the Index and the duration; the Index holds the
+    ;; The header names the Index and the end time, at or after the last
+    ;; frame; the Index holds the
     ;; points, the lists and the Resource records of the clip.
     (if (i64.ne (local.get $headerIndex) (i64.extend_i32_u (local.get $indexAt)))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_INDEX)
         (global.get $remoteRasterClipHeaderIndex) (i32.wrap_i64 (local.get $headerIndex))))))
-    (if (f64.ne (f64.convert_i64_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration))))
-          (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+    (if (i32.or (f64.lt (f64.convert_i64_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration))))
+            (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+          (i64.ge_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration)))
+            (i64.trunc_f64_u (global.get $remoteRasterClipTimeLimit))))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_INDEX)
         (global.get $remoteRasterClipHeaderDuration)
         (i32.wrap_i64 (i64.div_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration))) (i64.const 1000)))))))
@@ -917,6 +973,8 @@
     (if (i32.ne (local.get $bodyLength) (local.get $expectedLength))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_INDEX)
         (i32.add (local.get $body) (local.get $index)) (local.get $bodyLength)))))
+    (f64.store (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))
+      (f64.convert_i64_u (i64.load align=1 (i32.add (local.get $base) (global.get $remoteRasterClipHeaderDuration)))))
     (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipFlags) (i32.const 5))
     (call $remoteRasterClipRewind (local.get $clip)))
 
@@ -1070,7 +1128,7 @@
 
   ;; The fields of an open clip.
   (func (export "remote_raster_clip_duration") (param $clip i32) (result f64)
-    (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+    (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))))
 
   ;; The one version that this reader reads in the Header field at clip
   ;; offset $offset: the clip format version (offset 10) or the Glint format
@@ -1114,7 +1172,8 @@
     (f64.load offset=8 align=4 (i32.add (i32.load (local.get $points)) (i32.mul (local.get $point) (global.get $remoteRasterClipPointRow)))))
 
   ;; The payload parts of the open clip (docs/clips.md, "Parts"): the
-  ;; compressed part of each Font and Image message of a Resource record,
+  ;; compressed part of each Font, Image and Canvas data message of a
+  ;; Resource record,
   ;; when it is not empty, in clip order. The host gets two u32 for each
   ;; part, its clip offset and its length, at
   ;; remote_raster_clip_message_pointer (remote_raster_clip_message_length
@@ -1141,8 +1200,9 @@
       ;; The record body is one whole message (checked at open).
       (local.set $message (call $remoteRasterClipMessageBody (i32.add (local.get $base) (local.get $at))))
       (local.set $kind (i32.load8_u (local.get $message)))
-      (br_if $records (i32.and (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
-        (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE))))
+      (br_if $records (i32.and (i32.and (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
+        (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE)))
+        (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))))
       (local.set $read (call $remoteRasterReadVarint (local.get $clip) (i32.add (local.get $message) (i32.const 1)) (local.get $end)))
       (local.set $bodyLength (i32.wrap_i64 (i64.shr_u (local.get $read) (i64.const 32))))
       (local.set $body (i32.add (i32.add (local.get $message) (i32.const 1)) (i32.wrap_i64 (local.get $read))))
@@ -1150,7 +1210,9 @@
       ;; part.
       (local.set $header (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
         (then (call $remoteRasterReadFontHeader (local.get $endpoint) (local.get $body) (local.get $bodyLength)))
-        (else (call $remoteRasterReadImageHeader (local.get $endpoint) (local.get $body) (local.get $bodyLength)))))
+        (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE))
+          (then (call $remoteRasterReadImageHeader (local.get $endpoint) (local.get $body) (local.get $bodyLength)))
+          (else (call $remoteRasterReadCanvasDataHeader (local.get $endpoint) (local.get $body) (local.get $bodyLength)))))))
       (if (i32.lt_s (local.get $header) (i32.const 0))
         (then
           (drop (call $remoteRasterClipEndpointFailed (local.get $clip)))
@@ -1171,8 +1233,8 @@
   ;; While the clip plays, the presentation time is the host time less the
   ;; origin. At the end of the range that plays ($remoteRasterClipRange in
   ;; remote-raster-clip-segments.watpart: a segment, or the clip in mode
-  ;; continue) the segment-end mode decides what follows; at the duration
-  ;; the clip stops.
+  ;; continue) the segment-end mode decides what follows; at the last
+  ;; frame the clip stops.
 
   (func $remoteRasterClipCurrent (param $clip i32) (result f64)
     (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipCurrentTime))))
@@ -1261,7 +1323,7 @@
     (call $remoteRasterClipSetField (local.get $clip) (global.get $remoteRasterClipPlaying) (i32.const 0))
     (local.get $time))
 
-  ;; Moves to presentation time $time (0 to the duration) at host time
+  ;; Moves to presentation time $time (0 to the end time) at host time
   ;; $host, through the index (remote_raster_clip_seek): the messages from
   ;; the keyframe point at or before it follow, and the frames up to $time
   ;; are due at once. Returns the point, or -1.
@@ -1269,7 +1331,7 @@
     (local $point i32)
     (if (f64.ne (local.get $time) (local.get $time))
       (then (return (call $remoteRasterFail (local.get $clip) (global.get $REMOTE_RASTER_ERROR_CLIP_TIME) (i32.const 0) (i32.const 0)))))
-    (local.set $time (f64.min (f64.max (local.get $time) (f64.const 0)) (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime)))))
+    (local.set $time (f64.min (f64.max (local.get $time) (f64.const 0)) (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration)))))
     (local.set $point (call $remoteRasterClipSeek (local.get $clip) (local.get $time)))
     (if (i32.lt_s (local.get $point) (i32.const 0)) (then (return (i32.const -1))))
     (call $remoteRasterClipSetCurrent (local.get $clip) (local.get $time))

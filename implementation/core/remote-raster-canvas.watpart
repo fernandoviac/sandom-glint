@@ -1,0 +1,487 @@
+  ;; 2D canvases and document drawings (sandom-glint docs/resources.md,
+  ;; "Canvas data (18)" and "Canvas (19)"). A Canvas data message carries
+  ;; one font file, image, command list or document drawing under its
+  ;; identity, the SHA-256 of its payload; a Canvas message installs the
+  ;; bitmap that a command list or a document drawing draws at an image
+  ;; index of kind 0. Both endpoints keep a ledger of the identities
+  ;; of the connection: a server the Canvas data that it sent, a client
+  ;; the Canvas data that it applied. The host assembles each payload and
+  ;; draws each list; this part names, checks and numbers them.
+
+  (global $REMOTE_RASTER_KIND_CANVAS_DATA i32 (i32.const 18)) (; host ;)
+  (global $REMOTE_RASTER_KIND_CANVAS i32 (i32.const 19)) (; host ;)
+  ;; A Canvas data message whose data kind or payload layout format 16 does
+  ;; not have, and a name of data that the client does not hold.
+  (global $REMOTE_RASTER_ERROR_CANVAS_LAYOUT i32 (i32.const 36)) (; host ;)
+  (global $REMOTE_RASTER_ERROR_CANVAS_NAME i32 (i32.const 37)) (; host ;)
+  ;; The data kinds of a Canvas data message.
+  (global $REMOTE_RASTER_CANVAS_FONT_FILE i32 (i32.const 0)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_IMAGE i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_LIST i32 (i32.const 2)) (; host ;)
+  ;; A document drawing: the messages of one frame of an image document
+  ;; (a Configuration, its resource messages and one Keyframe).
+  (global $REMOTE_RASTER_CANVAS_DRAWING i32 (i32.const 3)) (; host ;)
+  ;; The record version of a command list, and the sizes of its parts.
+  (global $REMOTE_RASTER_CANVAS_RECORD_VERSION i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_DATA_HEADER i32 (i32.const 33))
+  (global $REMOTE_RASTER_CANVAS_BODY i32 (i32.const 36))
+  (global $REMOTE_RASTER_CANVAS_IMAGE_HEADER i32 (i32.const 35)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_LIST_HEADER i32 (i32.const 52)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_SOURCE_ROW i32 (i32.const 33)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_FONT_ROW i32 (i32.const 72)) (; host ;)
+  (global $REMOTE_RASTER_CANVAS_PIXEL_BLOCK_HEADER i32 (i32.const 9)) (; host ;)
+  ;; A host image entry of a 2D canvas whose command list the host sends,
+  ;; or of an SVG image whose document drawing the host sends
+  ;; (remote_raster_image_present): its ledger row is that of an image.
+  (global $REMOTE_RASTER_ENTRY_CANVAS_COMMANDS i32 (i32.const 5)) (; host ;)
+  ;; Endpoint state: the ledger span of (identity, data kind) rows of 36
+  ;; bytes, and the scratch identity that the host writes or reads.
+  (global $remoteRasterCanvasLedger i32 (i32.const 1600))
+  (global $remoteRasterCanvasIdentity i32 (i32.const 1612))
+  (global $REMOTE_RASTER_CANVAS_LEDGER_ROW i32 (i32.const 36))
+  ;; Endpoint state of a document drawing writer: 1 when its font files go
+  ;; as Canvas data, and the file of the pending Font message that names
+  ;; one (its bytes and its length, 0 for none).
+  (global $remoteRasterDrawingFonts i32 (i32.const 1644))
+  (global $remoteRasterDrawingFontBytes i32 (i32.const 1648))
+  (global $remoteRasterDrawingFontLength i32 (i32.const 1652))
+  ;; The file source of a Font message whose file a Canvas data message of
+  ;; data kind 0 installed: the file identity names that Canvas data.
+  (global $REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA i32 (i32.const 0xFFFFFFFE)) (; host ;)
+
+  ;; Whether the 32 bytes at $left and $right are equal.
+  (func $remoteRasterCanvasSameIdentity (param $left i32) (param $right i32) (result i32)
+    (i32.and
+      (i32.and (i64.eq (i64.load align=1 (local.get $left)) (i64.load align=1 (local.get $right)))
+        (i64.eq (i64.load offset=8 align=1 (local.get $left)) (i64.load offset=8 align=1 (local.get $right))))
+      (i32.and (i64.eq (i64.load offset=16 align=1 (local.get $left)) (i64.load offset=16 align=1 (local.get $right)))
+        (i64.eq (i64.load offset=24 align=1 (local.get $left)) (i64.load offset=24 align=1 (local.get $right))))))
+
+  ;; Whether the ledger of $state holds the identity at $identity as data
+  ;; kind $kind.
+  (func $remoteRasterCanvasHeld (param $state i32) (param $identity i32) (param $kind i32) (result i32)
+    (local $ledger i32) (local $row i32) (local $end i32)
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterCanvasLedger)))
+    (local.set $row (i32.load (local.get $ledger)))
+    (local.set $end (i32.add (local.get $row) (i32.load offset=4 (local.get $ledger))))
+    (block $none (loop $rows
+      (br_if $none (i32.ge_u (local.get $row) (local.get $end)))
+      (if (i32.and (i32.eq (i32.load offset=32 (local.get $row)) (local.get $kind))
+            (call $remoteRasterCanvasSameIdentity (local.get $row) (local.get $identity)))
+        (then (return (i32.const 1))))
+      (local.set $row (i32.add (local.get $row) (global.get $REMOTE_RASTER_CANVAS_LEDGER_ROW)))
+      (br $rows)))
+    (i32.const 0))
+
+  ;; Adds the identity at $identity as data kind $kind to the ledger.
+  ;; Returns 1, or -1 with error 9.
+  (func $remoteRasterCanvasRemember (param $state i32) (param $identity i32) (param $kind i32) (result i32)
+    (local $row i32)
+    (local.set $row (call $remoteRasterAppend (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterCanvasLedger))
+      (global.get $REMOTE_RASTER_CANVAS_LEDGER_ROW)))
+    (if (i32.eqz (local.get $row)) (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (memory.copy (local.get $row) (local.get $identity) (i32.const 32))
+    (i32.store offset=32 (local.get $row) (local.get $kind))
+    (i32.const 1))
+
+  ;; The scratch identity: the host writes an identity there for
+  ;; remote_raster_canvas_held, remote_raster_canvas_data and
+  ;; remote_raster_canvas.
+  (func (export "remote_raster_canvas_identity_pointer") (param $state i32) (result i32)
+    (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)))
+
+  ;; Writes the SHA-256 of the $length bytes at $bytes, 32 bytes, at
+  ;; $out: the identity of a Canvas data payload.
+  (func (export "remote_raster_sha256") (param $bytes i32) (param $length i32) (param $out i32)
+    (call $remoteRasterSha256 (local.get $bytes) (local.get $length) (local.get $out)))
+
+  ;; Server: 1 when the client holds the scratch identity as data kind
+  ;; $kind, else 0.
+  (func (export "remote_raster_canvas_held") (param $state i32) (param $kind i32) (result i32)
+    (call $remoteRasterCanvasHeld (local.get $state) (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)) (local.get $kind)))
+
+  ;; Server: Canvas data (18) of data kind $kind under the scratch
+  ;; identity, with room for a payload of $length bytes. The host writes
+  ;; the payload at the returned address, compresses it and finishes the
+  ;; message; the ledger then holds the identity. Returns 0 with error 12
+  ;; for a data kind that format 16 does not have, or error 9.
+  (func (export "remote_raster_canvas_data") (param $state i32) (param $kind i32) (param $length i32) (result i32)
+    (local $header i32) (local $at i32)
+    (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_DRAWING))
+      (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STATE) (i32.const 0) (local.get $kind)))
+        (return (i32.const 0))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+    (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
+    (if (i32.eqz (i32.and
+          (call $remoteRasterPutBytes (local.get $header) (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)) (i32.const 32))
+          (call $remoteRasterPutByte (local.get $header) (local.get $kind))))
+      (then (drop (call $remoteRasterAllocationFailure (local.get $state))) (return (i32.const 0))))
+    (if (i32.lt_s (call $remoteRasterCanvasRemember (local.get $state)
+          (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)) (local.get $kind)) (i32.const 0))
+      (then (return (i32.const 0))))
+    (local.set $at (call $remoteRasterAppend (call $remoteRasterPayloadSpan (local.get $state)) (local.get $length)))
+    (if (i32.eqz (local.get $at))
+      (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $length)))))
+    (local.get $at))
+
+  ;; Server: Canvas (19) of engine image index $image, under the
+  ;; connection's image index: the image there is the bitmap of the
+  ;; command list or the document drawing of the scratch identity, which
+  ;; the ledger holds. Returns the message length, or -1 with error 23 for
+  ;; an index outside image kind 0, or error 37 for a list or a drawing
+  ;; that the client does not hold.
+  (func (export "remote_raster_canvas") (param $state i32) (param $image i32) (result i32)
+    (local $header i32) (local $index i32)
+    ;; The connection's number of the image, by first use ("Numbering
+    ;; for a writer"): error 23 for an index outside image kind 0.
+    (local.set $index (call $remoteRasterImageWireIndex (local.get $state) (local.get $image) (global.get $REMOTE_RASTER_IMAGE_DECODED)))
+    (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
+    (if (i32.eqz (call $remoteRasterCanvasDrawn (local.get $state) (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity))))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME) (i32.const 4)
+        (global.get $REMOTE_RASTER_CANVAS_LIST)))))
+    (call $remoteRasterBegin (local.get $state) (global.get $REMOTE_RASTER_KIND_CANVAS))
+    (local.set $header (call $remoteRasterHeaderSpan (local.get $state)))
+    (if (i32.eqz (i32.and (call $remoteRasterPutU32 (local.get $header) (local.get $index))
+          (call $remoteRasterPutBytes (local.get $header) (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)) (i32.const 32))))
+      (then (return (call $remoteRasterAllocationFailure (local.get $state)))))
+    (call $remoteRasterFrame (local.get $state) (i32.const 0) (i32.const 0)))
+
+  ;; Whether the ledger of $state holds the identity at $identity as a
+  ;; command list or a document drawing: what a Canvas message names.
+  (func $remoteRasterCanvasDrawn (param $state i32) (param $identity i32) (result i32)
+    (i32.or (call $remoteRasterCanvasHeld (local.get $state) (local.get $identity) (global.get $REMOTE_RASTER_CANVAS_LIST))
+      (call $remoteRasterCanvasHeld (local.get $state) (local.get $identity) (global.get $REMOTE_RASTER_CANVAS_DRAWING))))
+
+  ;; Canvas data fields: 0 the data kind, 1 the address of the identity
+  ;; in the received body, which stays until remote_raster_apply. A body
+  ;; shorter than 33 bytes is error 3; a data kind above 3 is error 36.
+  ;; Returns the header length, or -1.
+  (func $remoteRasterReadCanvasDataHeader (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
+    (local $kind i32)
+    (if (i32.lt_u (local.get $bodyLength) (global.get $REMOTE_RASTER_CANVAS_DATA_HEADER))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY)
+        (global.get $REMOTE_RASTER_CANVAS_DATA_HEADER) (local.get $bodyLength)))))
+    (local.set $kind (i32.load8_u offset=32 (local.get $body)))
+    (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_DRAWING))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_LAYOUT) (i32.const -1) (local.get $kind)))))
+    (call $remoteRasterSetField (local.get $state) (i32.const 0) (f64.convert_i32_u (local.get $kind)))
+    (call $remoteRasterSetField (local.get $state) (i32.const 1) (f64.convert_i32_u (local.get $body)))
+    (global.get $REMOTE_RASTER_CANVAS_DATA_HEADER))
+
+  ;; Canvas fields: 0 the image index, 1 the address of the identity in
+  ;; the received body. The body is 36 bytes, else error 3; an index
+  ;; outside image kind 0 is error 23. The engine index of the canvas is
+  ;; remote_raster_resource_index. Returns the body length, or -1.
+  (func $remoteRasterReadCanvasHeader (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
+    (local $index i32)
+    (if (i32.ne (local.get $bodyLength) (global.get $REMOTE_RASTER_CANVAS_BODY))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_SHORT_BODY)
+        (global.get $REMOTE_RASTER_CANVAS_BODY) (local.get $bodyLength)))))
+    (local.set $index (i32.load align=1 (local.get $body)))
+    (if (i32.ge_u (local.get $index) (call $remoteRasterImageSpace (global.get $REMOTE_RASTER_IMAGE_DECODED)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_RESOURCE_INDEX)
+        (global.get $REMOTE_RASTER_IMAGE_DECODED) (local.get $index)))))
+    (call $remoteRasterSetField (local.get $state) (i32.const 0) (f64.convert_i32_u (local.get $index)))
+    (call $remoteRasterSetField (local.get $state) (i32.const 1) (f64.convert_i32_u (i32.add (local.get $body) (i32.const 4))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterResourceIndex))
+      (i32.add (call $remoteRasterImageBase (global.get $REMOTE_RASTER_IMAGE_DECODED)) (local.get $index)))
+    (local.get $bodyLength))
+
+  ;; Error 36 at payload offset $offset with value $value.
+  (func $remoteRasterCanvasLayout (param $state i32) (param $offset i32) (param $value i32) (result i32)
+    (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_LAYOUT) (local.get $offset) (local.get $value)))
+
+  ;; Checks an image payload of $length bytes at $at (data kind 1).
+  ;; Returns 1, or -1 with error 36.
+  (func $remoteRasterCanvasImageCheck (param $state i32) (param $at i32) (param $length i32) (result i32)
+    (local $width i32) (local $height i32) (local $stride i32) (local $layout i32) (local $sample i32) (local $sampleBytes i32)
+    (if (i32.lt_u (local.get $length) (global.get $REMOTE_RASTER_CANVAS_IMAGE_HEADER))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+    (local.set $width (i32.load align=1 (local.get $at)))
+    (local.set $height (i32.load offset=4 align=1 (local.get $at)))
+    (local.set $stride (i32.load offset=8 align=1 (local.get $at)))
+    (local.set $layout (i32.load8_u offset=12 (local.get $at)))
+    (local.set $sample (i32.load8_u offset=13 (local.get $at)))
+    (if (i32.eqz (local.get $width)) (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (i32.const 0)))))
+    (if (i32.eqz (local.get $height)) (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 4) (i32.const 0)))))
+    (if (i32.gt_u (local.get $layout) (i32.const 3))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 12) (local.get $layout)))))
+    (if (i32.gt_u (local.get $sample) (i32.const 3))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 13) (local.get $sample)))))
+    (if (i32.gt_u (i32.load8_u offset=15 (local.get $at)) (i32.const 2))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 15) (i32.load8_u offset=15 (local.get $at))))))
+    (if (i32.gt_u (i32.load8_u offset=16 (local.get $at)) (i32.const 6))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 16) (i32.load8_u offset=16 (local.get $at))))))
+    (if (i32.gt_u (i32.load8_u offset=17 (local.get $at)) (i32.const 6))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 17) (i32.load8_u offset=17 (local.get $at))))))
+    ;; Sample bytes: uint8 1, uint16 2, float16 2, float32 4.
+    (local.set $sampleBytes (select (i32.const 1) (select (i32.const 2) (i32.const 4) (i32.lt_u (local.get $sample) (i32.const 3)))
+      (i32.eqz (local.get $sample))))
+    (if (i32.or (i64.lt_u (i64.extend_i32_u (local.get $stride))
+            (i64.mul (i64.mul (i64.extend_i32_u (local.get $width)) (i64.extend_i32_u (i32.add (local.get $layout) (i32.const 1))))
+              (i64.extend_i32_u (local.get $sampleBytes))))
+          (i32.ne (i32.rem_u (local.get $stride) (local.get $sampleBytes)) (i32.const 0)))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 8) (local.get $stride)))))
+    (if (i64.ne (i64.add (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_IMAGE_HEADER))
+          (i64.mul (i64.extend_i32_u (local.get $stride)) (i64.extend_i32_u (local.get $height))))
+          (i64.extend_i32_u (local.get $length)))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (global.get $REMOTE_RASTER_CANVAS_IMAGE_HEADER) (local.get $length)))))
+    (i32.const 1))
+
+  ;; The record size of span $span of a command list: commands, geometry,
+  ;; clip entries, masks, mask geometry, paints.
+  (func $remoteRasterCanvasSpanRecord (param $span i32) (result i32)
+    (if (i32.eqz (local.get $span)) (then (return (i32.const 128))))
+    (if (i32.or (i32.eq (local.get $span) (i32.const 1)) (i32.eq (local.get $span) (i32.const 4))) (then (return (i32.const 8))))
+    (if (i32.eq (local.get $span) (i32.const 5)) (then (return (i32.const 16))))
+    (i32.const 32))
+
+  ;; Checks a command list payload of $length bytes at $at (data kind 2):
+  ;; its layout (error 36) and the data that its source and font rows name
+  ;; (error 37). Returns 1, or -1.
+  (func $remoteRasterCanvasListCheck (param $state i32) (param $at i32) (param $length i32) (result i32)
+    (local $span i32) (local $spanLength i32) (local $size i32) (local $total i64) (local $sources i32) (local $fonts i32)
+    (local $blocks i32) (local $row i32) (local $index i32) (local $kind i32) (local $cursor i64) (local $format i32)
+    (if (i32.lt_u (local.get $length) (global.get $REMOTE_RASTER_CANVAS_LIST_HEADER))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+    (if (i32.ne (i32.load align=1 (local.get $at)) (global.get $REMOTE_RASTER_CANVAS_RECORD_VERSION))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (i32.load align=1 (local.get $at))))))
+    (if (i32.eqz (i32.load offset=4 align=1 (local.get $at))) (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 4) (i32.const 0)))))
+    (if (i32.eqz (i32.load offset=8 align=1 (local.get $at))) (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 8) (i32.const 0)))))
+    (if (i32.gt_u (i32.load8_u offset=12 (local.get $at)) (i32.const 1))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 12) (i32.load8_u offset=12 (local.get $at))))))
+    (if (i32.gt_u (i32.load8_u offset=13 (local.get $at)) (i32.const 1))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 13) (i32.load8_u offset=13 (local.get $at))))))
+    (if (i32.gt_u (i32.load8_u offset=14 (local.get $at)) (i32.const 1))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 14) (i32.load8_u offset=14 (local.get $at))))))
+    (if (i32.load8_u offset=15 (local.get $at))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 15) (i32.load8_u offset=15 (local.get $at))))))
+    (local.set $total (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_LIST_HEADER)))
+    (block $spansDone (loop $spans
+      (br_if $spansDone (i32.ge_u (local.get $span) (i32.const 6)))
+      (local.set $spanLength (i32.load align=1 (i32.add (i32.add (local.get $at) (i32.const 16)) (i32.shl (local.get $span) (i32.const 2)))))
+      (local.set $size (call $remoteRasterCanvasSpanRecord (local.get $span)))
+      (if (i32.rem_u (local.get $spanLength) (local.get $size))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state)
+          (i32.add (i32.const 16) (i32.shl (local.get $span) (i32.const 2))) (local.get $spanLength)))))
+      (local.set $total (i64.add (local.get $total) (i64.extend_i32_u (local.get $spanLength))))
+      (local.set $span (i32.add (local.get $span) (i32.const 1)))
+      (br $spans)))
+    (local.set $sources (i32.load offset=40 align=1 (local.get $at)))
+    (local.set $fonts (i32.load offset=44 align=1 (local.get $at)))
+    (local.set $blocks (i32.load offset=48 align=1 (local.get $at)))
+    (if (i64.gt_u (i64.add (i64.add (local.get $total)
+            (i64.mul (i64.extend_i32_u (local.get $sources)) (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_SOURCE_ROW))))
+          (i64.mul (i64.extend_i32_u (local.get $fonts)) (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_FONT_ROW))))
+          (i64.extend_i32_u (local.get $length)))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+    ;; The source rows.
+    (local.set $row (i32.wrap_i64 (local.get $total)))
+    (block $sourcesDone (loop $eachSource
+      (br_if $sourcesDone (i32.ge_u (local.get $index) (local.get $sources)))
+      (local.set $kind (i32.load8_u (i32.add (local.get $at) (local.get $row))))
+      (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_DRAWING))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (local.get $row) (local.get $kind)))))
+      ;; Source kind 1 names an image (data kind 1), kind 2 a command list,
+      ;; kind 3 a document drawing.
+      (if (if (result i32) (i32.ne (local.get $kind) (i32.const 0))
+            (then (i32.eqz (call $remoteRasterCanvasHeld (local.get $state) (i32.add (i32.add (local.get $at) (local.get $row)) (i32.const 1)) (local.get $kind)))) (else (i32.const 0)))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME)
+          (i32.add (local.get $row) (i32.const 1)) (local.get $kind)))))
+      (local.set $row (i32.add (local.get $row) (global.get $REMOTE_RASTER_CANVAS_SOURCE_ROW)))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $eachSource)))
+    ;; The font rows name font files.
+    (local.set $index (i32.const 0))
+    (block $fontsDone (loop $eachFont
+      (br_if $fontsDone (i32.ge_u (local.get $index) (local.get $fonts)))
+      (if (i32.eqz (call $remoteRasterCanvasHeld (local.get $state) (i32.add (local.get $at) (local.get $row))
+            (global.get $REMOTE_RASTER_CANVAS_FONT_FILE)))
+        (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME)
+          (local.get $row) (global.get $REMOTE_RASTER_CANVAS_FONT_FILE)))))
+      (local.set $row (i32.add (local.get $row) (global.get $REMOTE_RASTER_CANVAS_FONT_ROW)))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $eachFont)))
+    ;; The pixel blocks: width, height, format, then four samples of 1
+    ;; (format 0) or 2 (format 1) bytes for each pixel.
+    (local.set $cursor (i64.extend_i32_u (local.get $row)))
+    (local.set $index (i32.const 0))
+    (block $blocksDone (loop $eachBlock
+      (br_if $blocksDone (i32.ge_u (local.get $index) (local.get $blocks)))
+      (if (i64.gt_u (i64.add (local.get $cursor) (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_PIXEL_BLOCK_HEADER)))
+            (i64.extend_i32_u (local.get $length)))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+      (local.set $row (i32.add (local.get $at) (i32.wrap_i64 (local.get $cursor))))
+      (local.set $format (i32.load8_u offset=8 (local.get $row)))
+      (if (i32.gt_u (local.get $format) (i32.const 1))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.add (i32.wrap_i64 (local.get $cursor)) (i32.const 8))
+          (local.get $format)))))
+      (local.set $cursor (i64.add (i64.add (local.get $cursor) (i64.extend_i32_u (global.get $REMOTE_RASTER_CANVAS_PIXEL_BLOCK_HEADER)))
+        (i64.mul (i64.mul (i64.extend_i32_u (i32.load align=1 (local.get $row))) (i64.extend_i32_u (i32.load offset=4 align=1 (local.get $row))))
+          (i64.shl (i64.const 4) (i64.extend_i32_u (local.get $format))))))
+      (if (i64.gt_u (local.get $cursor) (i64.extend_i32_u (local.get $length)))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $eachBlock)))
+    (if (i64.ne (local.get $cursor) (i64.extend_i32_u (local.get $length)))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (local.get $length)))))
+    (i32.const 1))
+
+  ;; Whether $kind is the kind of a message that a document drawing holds
+  ;; after its Configuration and before its Keyframe: Font, Image, Path,
+  ;; Glyphs, Color glyph, Variation, Canvas data or Canvas.
+  (func $remoteRasterDrawingResourceKind (param $kind i32) (result i32)
+    (i32.or (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_FONT))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_IMAGE)))
+        (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_PATH))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_GLYPHS))))
+      (i32.or (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_COLOR_GLYPH))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_VARIATION)))
+        (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS))))))
+
+  ;; Checks a document drawing payload of $length bytes at $at (data kind
+  ;; 3): whole messages, a Configuration first, then resource messages,
+  ;; and one Keyframe last. A message that the payload cuts is error 36
+  ;; with the message's offset and the payload length; a message in the
+  ;; wrong place, of a kind that the payload does not hold, or with a
+  ;; varint longer than five bytes is error 36 with the message's offset
+  ;; and its kind. Returns 1, or -1.
+  (func $remoteRasterCanvasDrawingCheck (param $state i32) (param $at i32) (param $length i32) (result i32)
+    (local $offset i32) (local $size i32) (local $kind i32) (local $index i32)
+    (block $done (loop $messages
+      (br_if $done (i32.ge_u (local.get $offset) (local.get $length)))
+      (local.set $kind (i32.load8_u (i32.add (local.get $at) (local.get $offset))))
+      (local.set $size (call $remoteRasterMessageSize (local.get $state) (i32.add (local.get $at) (local.get $offset))
+        (i32.sub (local.get $length) (local.get $offset))))
+      (if (i32.lt_s (local.get $size) (i32.const 0))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (local.get $offset) (local.get $kind)))))
+      (if (i32.eqz (local.get $size))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (local.get $offset) (local.get $length)))))
+      (if (i32.eqz (if (result i32) (i32.eqz (local.get $index))
+            (then (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CONFIGURATION)))
+            (else (if (result i32) (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_KEYFRAME))
+              (then (i32.eq (i32.add (local.get $offset) (local.get $size)) (local.get $length)))
+              (else (call $remoteRasterDrawingResourceKind (local.get $kind)))))))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (local.get $offset) (local.get $kind)))))
+      (local.set $offset (i32.add (local.get $offset) (local.get $size)))
+      (local.set $index (i32.add (local.get $index) (i32.const 1)))
+      (br $messages)))
+    ;; The last message is a Keyframe (an empty payload has none).
+    (if (i32.or (i32.lt_u (local.get $index) (i32.const 2))
+          (i32.ne (local.get $kind) (global.get $REMOTE_RASTER_KIND_KEYFRAME)))
+      (then (return (call $remoteRasterCanvasLayout (local.get $state) (local.get $length) (global.get $REMOTE_RASTER_KIND_KEYFRAME)))))
+    (i32.const 1))
+
+  ;; The size of the whole message at $at, of at most $available bytes: 0
+  ;; when the bytes hold less than one message, -1 with error 1 or 2. A
+  ;; host splits the payload of a document drawing into its messages.
+  (func (export "remote_raster_message_size") (param $state i32) (param $at i32) (param $available i32) (result i32)
+    (call $remoteRasterMessageSize (local.get $state) (local.get $at) (local.get $available)))
+
+  ;; Starts the endpoint $state for one document drawing, after
+  ;; remote_raster_endpoint_create: a server writes the drawing, or a
+  ;; client reads it, with codec none and no Hello, as the drawing's
+  ;; messages follow a Hello of codec none. A server writes each new font
+  ;; file as Canvas data of data kind 0 ($remoteRasterDrawingFont).
+  (func (export "remote_raster_drawing_start") (param $state i32)
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterCodecsAccepted)) (global.get $REMOTE_RASTER_CODEC_NONE))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterCodec)) (global.get $REMOTE_RASTER_CODEC_NONE))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterDrawingFonts)) (i32.const 1)))
+
+  ;; Server, after the Font message of connection font $index: in a
+  ;; document drawing, the message carries no file ranges, and a font of a
+  ;; new file names that file as Canvas data (file source 0xFFFFFFFE, its
+  ;; identity the SHA-256 of the whole file). The file is then the pending
+  ;; font file (remote_raster_drawing_font_file), which the host sends as
+  ;; Canvas data of data kind 0 before the drawing.
+  (func $remoteRasterDrawingFont (param $state i32) (param $index i32)
+    (local $header i32) (local $entry i32)
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterDrawingFontLength)) (i32.const 0))
+    (if (i32.eqz (i32.load (i32.add (local.get $state) (global.get $remoteRasterDrawingFonts)))) (then (return)))
+    (i32.store offset=4 (call $remoteRasterPayloadSpan (local.get $state)) (i32.const 0))
+    (local.set $header (i32.load (call $remoteRasterHeaderSpan (local.get $state))))
+    (if (i32.ne (i32.load offset=4 align=1 (local.get $header)) (i32.const -1)) (then (return)))
+    (i32.store offset=4 align=1 (local.get $header) (global.get $REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA))
+    (local.set $entry (i32.add (global.get $renderer_engine_FONT_TABLE_BASE)
+      (i32.mul (call $remoteRasterEngineFont (local.get $state) (local.get $index)) (global.get $renderer_engine_FONT_TABLE_ENTRY_SIZE))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterDrawingFontBytes))
+      (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_BYTES))))
+    (i32.store (i32.add (local.get $state) (global.get $remoteRasterDrawingFontLength))
+      (i32.load (i32.add (local.get $entry) (global.get $renderer_engine_FONT_TABLE_OFFSET_LENGTH)))))
+
+  ;; Server: the font file that the pending Font message of a document
+  ;; drawing names as Canvas data: its address, or its length (0 for none).
+  (func (export "remote_raster_drawing_font_file") (param $state i32) (result i32)
+    (i32.load (i32.add (local.get $state) (global.get $remoteRasterDrawingFontBytes))))
+  (func (export "remote_raster_drawing_font_file_length") (param $state i32) (result i32)
+    (i32.load (i32.add (local.get $state) (global.get $remoteRasterDrawingFontLength))))
+
+  ;; Client: the font file of a Font message of file source 0xFFFFFFFE,
+  ;; which the host wrote as the payload: the whole file that a Canvas
+  ;; data message of data kind 0 installed, of $length bytes and the
+  ;; SHA-256 at $digest. Another length or SHA-256 is error 37 (offset 12,
+  ;; the file identity of the body; value 0, the font file data kind).
+  ;; Returns the address of the bytes, or 0.
+  (func $remoteRasterCanvasFontFile (param $state i32) (param $length i32) (param $digest i32) (result i32)
+    (local $payload i32) (local $scratch i32)
+    (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
+    (local.set $scratch (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)))
+    (if (i32.ne (i32.load offset=4 (local.get $payload)) (local.get $length))
+      (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME) (i32.const 12)
+        (global.get $REMOTE_RASTER_CANVAS_FONT_FILE))) (return (i32.const 0))))
+    (call $remoteRasterSha256 (i32.load (local.get $payload)) (local.get $length) (local.get $scratch))
+    (if (i32.eqz (call $remoteRasterCanvasSameIdentity (local.get $scratch) (local.get $digest)))
+      (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME) (i32.const 12)
+        (global.get $REMOTE_RASTER_CANVAS_FONT_FILE))) (return (i32.const 0))))
+    (i32.load (local.get $payload)))
+
+  ;; Client: applies the received Canvas data with its decompressed
+  ;; payload: checks its identity (error 37) and its layout (errors 36 and
+  ;; 37), and adds the identity to the ledger. Data that the ledger holds
+  ;; already changes nothing. Returns 1, or -1.
+  (func $remoteRasterApplyCanvasData (param $state i32) (result i32)
+    (local $payload i32) (local $at i32) (local $length i32) (local $kind i32) (local $identity i32) (local $scratch i32)
+    (local.set $payload (call $remoteRasterPayloadSpan (local.get $state)))
+    (local.set $at (i32.load (local.get $payload)))
+    (local.set $length (i32.load offset=4 (local.get $payload)))
+    (local.set $kind (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 0))))
+    (local.set $identity (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1))))
+    (local.set $scratch (i32.add (local.get $state) (global.get $remoteRasterCanvasIdentity)))
+    (call $remoteRasterSha256 (local.get $at) (local.get $length) (local.get $scratch))
+    (if (i32.eqz (call $remoteRasterCanvasSameIdentity (local.get $scratch) (local.get $identity)))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME) (i32.const 0) (i32.const -1)))))
+    (if (call $remoteRasterCanvasHeld (local.get $state) (local.get $scratch) (local.get $kind)) (then (return (i32.const 1))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_FONT_FILE))
+      (then (if (i32.eqz (local.get $length))
+        (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 0) (i32.const 0)))))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_IMAGE))
+      (then (if (i32.lt_s (call $remoteRasterCanvasImageCheck (local.get $state) (local.get $at) (local.get $length)) (i32.const 0))
+        (then (return (i32.const -1))))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_LIST))
+      (then (if (i32.lt_s (call $remoteRasterCanvasListCheck (local.get $state) (local.get $at) (local.get $length)) (i32.const 0))
+        (then (return (i32.const -1))))))
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_DRAWING))
+      (then (if (i32.lt_s (call $remoteRasterCanvasDrawingCheck (local.get $state) (local.get $at) (local.get $length)) (i32.const 0))
+        (then (return (i32.const -1))))))
+    (call $remoteRasterCanvasRemember (local.get $state) (local.get $scratch) (local.get $kind)))
+
+  ;; Client: applies the received Canvas: it names a command list or a
+  ;; document drawing that the ledger holds, else error 37. Returns 1, or
+  ;; -1.
+  (func $remoteRasterApplyCanvas (param $state i32) (result i32)
+    (if (i32.eqz (call $remoteRasterCanvasDrawn (local.get $state)
+          (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1)))))
+      (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_CANVAS_NAME) (i32.const 4)
+        (global.get $REMOTE_RASTER_CANVAS_LIST)))))
+    (i32.const 1))
+
+  ;; The address of the identity of the received Canvas data or Canvas
+  ;; message, in the received body (32 bytes), until the next message.
+  (func (export "remote_raster_received_identity") (param $state i32) (result i32)
+    (local $kind i32)
+    (local.set $kind (i32.load (i32.add (local.get $state) (global.get $remoteRasterReceivedKind))))
+    (if (i32.eqz (i32.or (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS_DATA))
+          (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_KIND_CANVAS))))
+      (then (unreachable)))
+    (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1))))

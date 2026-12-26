@@ -15,10 +15,15 @@
 //
 // The first controller's Size lays the page out and starts its render
 // surface: from then on each change of the document renders a frame. A
-// shared session: each client receives the frames; a later client is a
-// viewer until it takes control (src/raster-stream-server.js).
+// shared session: each client receives the frames of its render target; a
+// later client is a viewer until it takes control
+// (src/raster-stream-server.js). Each viewer viewport other than the
+// controller's is a render target with a render surface of its own over the
+// same document; the controller's surface is the primary one, whose
+// viewport the document's script reads.
 import { createSandomDOM } from "sandom/src/dom/dom.js";
 import { serveWorkerInput } from "sandom/src/dom/worker-input.js";
+import { SandomViewport } from "sandom/src/dom/viewport.js";
 import { createRemoteRasterServer } from "./raster-stream-server.js";
 
 // The clock options of the document and its render surface
@@ -27,23 +32,51 @@ const CLOCK_OPTIONS = ["now", "requestFrame", "cancelFrame"];
 
 // Presents `document` to Glint clients that the embedder attaches. `clock`
 // ({ now, requestFrame, cancelFrame }) is the frame clock of the document
-// and its render surface, or null for the host's real clock. `onInput()`,
+// and its render surface, or null for the host's real clock.
+// `editingPlatform` ("mac", "windows" or "linux") is the page's editing
+// platform; by default the host's. `onInput()`,
 // when given, runs after each input record of the controller reached the
 // document. Returns `attach(socket)`, which serves one open WebSocket until
 // it closes; `viewed`, which resolves once the first controller's viewport
 // laid the page out and its first frame went out; `surface()`, the render
 // surface from then on; `session`, the clients and the controller; and
 // `shutdown()`.
-export function presentDomPageOverGlint(document, { clock = null, onInput = null } = {}) {
+export function presentDomPageOverGlint(document, { clock = null, onInput = null, editingPlatform = undefined } = {}) {
   if (clock !== null && CLOCK_OPTIONS.some((name) => typeof clock[name] !== "function")) {
     throw new TypeError(`presentDomPageOverGlint: clock has the functions ${CLOCK_OPTIONS.join(", ")}, or is null for the real clock`);
   }
   const clockOptions = clock === null ? {} : Object.fromEntries(CLOCK_OPTIONS.map((name) => [name, clock[name]]));
-  const dom = createSandomDOM({ document, ...clockOptions });
+  const dom = createSandomDOM({ document, ...clockOptions, ...(editingPlatform === undefined ? {} : { editingPlatform }) });
   const root = document.documentElement;
   if (root === null) throw new Error("presentDomPageOverGlint: the document has no document element to render");
-  const raster = createRemoteRasterServer({ core: document._domCore });
+  // The render surfaces of the render targets other than the controller's,
+  // by key.
+  const targets = new Map();
   let surface = null;
+  const raster = createRemoteRasterServer({
+    core: document._domCore,
+    onTargets(viewports) {
+      for (const [key, target] of targets) {
+        if (viewports.some((viewport) => viewport.key === key)) continue;
+        targets.delete(key);
+        target.shutdown();
+      }
+      for (const viewport of viewports) {
+        if (targets.has(viewport.key)) continue;
+        // A viewport of its own: the DOM's viewport is the controller's.
+        const target = dom.createRenderSurface(root, {
+          viewport: new SandomViewport({ width: viewport.width, height: viewport.height, deviceScale: viewport.deviceScale }),
+          graphicsBackend: "plan",
+          onRasterPlan: raster.onRasterPlanOf(viewport.key),
+          ...clockOptions,
+        });
+        targets.set(viewport.key, target);
+        target.renderNow().then(() => {
+          if (targets.get(viewport.key) === target) target.start();
+        });
+      }
+    },
+  });
   const view = serveWorkerInput(raster.port, (size) => {
     surface = dom.createRenderSurface(root, {
       viewportWidth: size.width,
@@ -67,6 +100,8 @@ export function presentDomPageOverGlint(document, { clock = null, onInput = null
       return raster.session;
     },
     async shutdown() {
+      for (const target of targets.values()) await target.shutdown();
+      targets.clear();
       await surface?.shutdown();
     },
   });

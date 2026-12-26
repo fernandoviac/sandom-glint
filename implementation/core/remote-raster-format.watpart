@@ -1,11 +1,11 @@
-  ;; The frame records of Glint format 8 (sandom-glint docs/streams.md).
+  ;; The frame records of Glint format 16 (sandom-glint docs/streams.md).
   ;; The engine keeps its own command, glyph, scroll, stop, scrollbar and
   ;; request records. A server endpoint converts the pending frame from the
-  ;; engine records to the format 8 records when it encodes the frame
+  ;; engine records to the format 16 records when it encodes the frame
   ;; ($remoteRasterEncodeFrame); a client endpoint converts the received
   ;; frame back before it plans the frame ($remoteRasterDecodeFrame). Each
   ;; frame slot holds both forms: the engine streams at the slot's spans,
-  ;; the format 8 streams at its wire spans.
+  ;; the format 16 streams at its wire spans.
   ;;
   ;; Format 8 against the engine records:
   ;; - text (2): 56 bytes; weight u16 in CSS units; flag 0x04 synthetic
@@ -48,9 +48,10 @@
   ;;   path row holds the path index in the space of its kind and the kind
   ;;   at row byte 16, in the order (kind, index, coverage).
   ;; The connection numbers the color glyph cache slots, the color glyph
-  ;; path slots (remote-raster-color.watpart) and the color glyph layer
-  ;; paths (remote-raster.watpart, $remoteRasterPathWireIndex) in the order
-  ;; of first use.
+  ;; path slots (remote-raster-color.watpart), the color glyph layer paths
+  ;; and the SVG paths, text stroke paths and images of each kind
+  ;; (remote-raster.watpart, $remoteRasterNumberFrame) in the order of
+  ;; first use: the records name those numbers, not the engine's slots.
 
   (global $GLINT_TEXT_SIZE i32 (i32.const 56))
   (global $GLINT_TEXT_FLAG_SYNTHETIC_OBLIQUE i32 (i32.const 0x04))
@@ -64,8 +65,8 @@
   (global $GLINT_COLOR_GLYPH_SIZE i32 (i32.const 12))
   (global $GLINT_REQUEST_PATH_KIND i32 (i32.const 16))
 
-  ;; The size of the format 8 command at $pointer with $remaining bytes
-  ;; left in the stream, or 0 for an opcode that format 8 does not have or
+  ;; The size of the format 16 command at $pointer with $remaining bytes
+  ;; left in the stream, or 0 for an opcode that format 16 does not have or
   ;; a command that the end of the stream cuts.
   (func $remoteRasterWireCommandSize (param $pointer i32) (param $remaining i32) (result i32)
     (local $opcode i32) (local $flags i32) (local $size i32)
@@ -116,13 +117,17 @@
           (br $sized)))
       (if (i32.or (i32.eq (local.get $opcode) (i32.const 20)) (i32.eq (local.get $opcode) (i32.const 22)))
         (then (local.set $size (i32.const 8)) (br $sized)))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_PUSH_PATTERN))
+        (then (local.set $size (global.get $renderer_engine_CMD_PUSH_PATTERN_SIZE)) (br $sized)))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_POP_PATTERN))
+        (then (local.set $size (global.get $renderer_engine_CMD_POP_PATTERN_SIZE)) (br $sized)))
       (if (i32.or (i32.or (i32.eq (local.get $opcode) (i32.const 6)) (i32.eq (local.get $opcode) (i32.const 8)))
             (i32.and (i32.ge_u (local.get $opcode) (i32.const 11)) (i32.le_u (local.get $opcode) (i32.const 18))))
         (then (local.set $size (i32.const 4)) (br $sized)))
       (return (i32.const 0)))
     (if (i32.gt_u (local.get $size) (local.get $remaining)) (then (return (i32.const 0))))
     (local.get $size))
-  ;; The size of the format 8 command at $pointer, for a host or a test
+  ;; The size of the format 16 command at $pointer, for a host or a test
   ;; that walks the commands of a received frame.
   (func (export "remote_raster_command_size") (param $pointer i32) (param $remaining i32) (result i32)
     (call $remoteRasterWireCommandSize (local.get $pointer) (local.get $remaining)))
@@ -136,12 +141,13 @@
     (if (local.get $at) (then (memory.fill (local.get $at) (i32.const 0) (local.get $length))))
     (local.get $at))
   ;; ---------------------------------------------------------------------
-  ;; Index kinds (remote-raster.watpart, "Index kinds of format 8").
+  ;; Index kinds (remote-raster.watpart, "Index kinds of format 16").
 
-  ;; Server: writes the format 8 form of the engine image command at
+  ;; Server: writes the format 16 form of the engine image command at
   ;; $command ($size bytes) at $target: a Color glyph command for a cache
   ;; slot (12 bytes), else an Image command ($size + 4 bytes) with the
-  ;; index in the space of its kind and the kind. Returns 1, or -1.
+  ;; connection's index in the space of its kind and the kind. Returns 1,
+  ;; or -1.
   (func $rrfmEncodeImage (param $state i32) (param $command i32) (param $size i32) (param $target i32) (param $offset i32) (result i32)
     (local $slot i32) (local $number i32) (local $kind i32) (local $index i32)
     (local.set $slot (call $rrcCommandSlot (local.get $command)))
@@ -156,10 +162,12 @@
         (return (i32.const 1))))
     (local.set $kind (select (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP) (global.get $REMOTE_RASTER_IMAGE_DECODED)
       (i32.ne (i32.and (i32.load8_u offset=1 (local.get $command)) (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP)) (i32.const 0))))
-    (local.set $index (i32.sub (i32.load16_u offset=2 (local.get $command)) (call $remoteRasterImageBase (local.get $kind))))
-    (if (i32.ge_u (local.get $index) (call $remoteRasterImageSpace (local.get $kind)))
+    (if (i32.ge_u (i32.sub (i32.load16_u offset=2 (local.get $command)) (call $remoteRasterImageBase (local.get $kind)))
+          (call $remoteRasterImageSpace (local.get $kind)))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_COMMAND) (local.get $offset)
         (i32.load16_u offset=2 (local.get $command))))))
+    (local.set $index (call $remoteRasterImageWireIndex (local.get $state) (i32.load16_u offset=2 (local.get $command)) (local.get $kind)))
+    (if (i32.lt_s (local.get $index) (i32.const 0)) (then (return (i32.const -1))))
     (memory.copy (local.get $target) (local.get $command) (global.get $renderer_engine_CMD_IMAGE_SIZE))
     (i32.store8 offset=1 (local.get $target)
       (i32.and (i32.load8_u offset=1 (local.get $command)) (i32.xor (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP) (i32.const 255))))
@@ -170,7 +178,7 @@
       (i32.sub (local.get $size) (global.get $renderer_engine_CMD_IMAGE_SIZE)))
     (i32.const 1))
 
-  ;; Server: writes the format 8 form of the engine SVG path command at
+  ;; Server: writes the format 16 form of the engine SVG path command at
   ;; $command ($size bytes) at $target ($size - 4 bytes): the path index in
   ;; the space of its kind, the kind, the extensions without the engine's
   ;; 8-byte tail. Returns 1, or -1.
@@ -187,7 +195,7 @@
     (i32.const 1))
 
   ;; Server: rewrites the clip entry at $entry, a copy of an engine entry,
-  ;; into format 8: an entry with PATH_MASK names its path by the index in
+  ;; into format 16: an entry with PATH_MASK names its path by the index in
   ;; the space of its kind, with the kind at entry byte 44. Returns 1, or
   ;; -1.
   (func $rrfmEncodeClipEntry (param $state i32) (param $entry i32) (result i32)
@@ -202,7 +210,7 @@
     (i32.const 1))
 
   ;; Whether the path row at $left comes before the path row at $right in
-  ;; the order (kind, index, coverage) of format 8.
+  ;; the order (kind, index, coverage) of format 16.
   (func $rrfmPathRowBefore (param $left i32) (param $right i32) (result i32)
     (local $a i32) (local $b i32)
     (local.set $a (i32.load8_u offset=16 (local.get $left)))
@@ -214,8 +222,8 @@
     (i32.lt_u (i32.load16_u offset=12 align=1 (local.get $left)) (i32.load16_u offset=12 align=1 (local.get $right))))
 
   ;; Server: orders the path rows from $rows to $end (after the glyph rows)
-  ;; by (kind, index, coverage). The connection numbers of the color glyph
-  ;; layer paths need not follow the engine order of their paths.
+  ;; by (kind, index, coverage). The connection's path indices need not
+  ;; follow the engine order of their paths.
   (func $rrfmSortPathRows (param $rows i32) (param $end i32)
     (local $at i32) (local $back i32) (local $low i64) (local $high i64) (local $last i32)
     (local.set $at (i32.add (local.get $rows) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
@@ -240,7 +248,7 @@
       (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
       (br $rowsLoop))))
 
-  ;; Client: the engine path index of format 8 path index $index of path
+  ;; Client: the engine path index of format 16 path index $index of path
   ;; kind $kind, or -1 for a kind above $lastKind or an index outside the
   ;; space of its kind.
   (func $rrfmEnginePath (param $kind i32) (param $index i32) (param $lastKind i32) (result i32)
@@ -249,7 +257,7 @@
       (then (return (i32.const -1))))
     (i32.add (call $remoteRasterPathBase (local.get $kind)) (local.get $index)))
 
-  ;; Client: writes the engine image command of the format 8 Image command
+  ;; Client: writes the engine image command of the format 16 Image command
   ;; at $command ($size bytes) at $target ($size - 4 bytes). Returns 1, or
   ;; -1 with error 18 for the GLYPH_BITMAP bit, a kind above 1 or an index
   ;; outside the space of its kind.
@@ -304,7 +312,7 @@
     (f32.store offset=32 (local.get $target) (f32.const 0))
     (i32.const 1))
 
-  ;; Client: writes the engine SVG path command of the format 8 SVG path
+  ;; Client: writes the engine SVG path command of the format 16 SVG path
   ;; command at $command ($size bytes) at $target ($size + 4 bytes): the
   ;; engine path index, the extensions, a zero 8-byte tail. Returns 1, or
   ;; -1 with error 18 for a kind above 2 or an index outside its space.
@@ -323,7 +331,7 @@
     (i64.store align=1 (i32.add (local.get $target) (i32.sub (local.get $size) (i32.const 4))) (i64.const 0))
     (i32.const 1))
 
-  ;; Client: rewrites the format 8 clip entry at $entry (a copy in the
+  ;; Client: rewrites the format 16 clip entry at $entry (a copy in the
   ;; engine stream) into the engine form: an entry with PATH_MASK names its
   ;; engine path index, and entry bytes 44 to 47 are 0. Returns 1, or -1
   ;; with error 18 for a kind above 2 or an index outside its space.
@@ -346,7 +354,7 @@
   ;; ---------------------------------------------------------------------
   ;; Server.
 
-  ;; The format 8 number of engine scroll reference $reference of the frame
+  ;; The format 16 number of engine scroll reference $reference of the frame
   ;; in slot $slot: 0 stays 0; another reference takes the next entry of
   ;; the wire scroll table, a copy of its engine entry, at its first use.
   ;; -1 with error 18 for a reference outside the engine table.
@@ -380,7 +388,7 @@
     (i32.const 1))
 
   ;; Server: writes the engine stop entry at $source (encoded sRGB) at
-  ;; $target in its format 8 form for interpolation space $space: the
+  ;; $target in its format 16 form for interpolation space $space: the
   ;; position, the components of the space as the raster plan converts
   ;; them ($rasterGradientSrgbToSpace), the straight alpha, the missing
   ;; bits of the space ($rasterGradientMissingMask: a powerless hue is
@@ -398,7 +406,7 @@
     (i32.store offset=20 (local.get $target) (i32.or (local.get $missing) (i32.and (local.get $flags) (i32.const 16))))
     (i32.store offset=24 (local.get $target) (i32.load offset=24 (local.get $source))))
 
-  ;; The format 8 stop index of the $count engine stops at byte $stopOffset
+  ;; The format 16 stop index of the $count engine stops at byte $stopOffset
   ;; of the frame in slot $slot, for a gradient of interpolation space
   ;; $space: the stops in the form of the space ($rrfmEncodeStop) join the
   ;; wire stop stream at their first use, and equal wire bytes later take
@@ -478,7 +486,7 @@
     (i32.store (local.get $at) (local.get $node))
     (i64.extend_i32_u (local.get $count)))
 
-  ;; Rewrites the engine gradient extension at $extension into format 8 in
+  ;; Rewrites the engine gradient extension at $extension into format 16 in
   ;; place: the extend mode, and the stop index of the stops in the form
   ;; of the interpolation space. Returns 1, or -1.
   (func $rrfmEncodeGradient (param $state i32) (param $slot i32) (param $extension i32) (param $offset i32) (result i32)
@@ -498,7 +506,7 @@
     (i32.store offset=4 align=1 (local.get $extension) (local.get $index))
     (i32.const 1))
 
-  ;; Rewrites the scroll reference (u16) at $at to its format 8 number.
+  ;; Rewrites the scroll reference (u16) at $at to its format 16 number.
   ;; Returns 1, or -1.
   (func $rrfmEncodeScrollField (param $state i32) (param $slot i32) (param $at i32) (param $offset i32) (result i32)
     (local $number i32)
@@ -509,7 +517,7 @@
     (i32.store16 (local.get $at) (local.get $number))
     (i32.const 1))
 
-  ;; Writes the format 8 text command of the engine text command at
+  ;; Writes the format 16 text command of the engine text command at
   ;; $command to $target. Returns 1, or -1.
   (func $rrfmEncodeText (param $state i32) (param $command i32) (param $target i32) (param $offset i32) (result i32)
     (local $flags i32) (local $glyphs i32) (local $font i32) (local $number i32) (local $key i32) (local $extensions i32)
@@ -580,7 +588,7 @@
       (then (return (i32.const 0))))
     (call $rrfmPlaneExtension (local.get $command)))
 
-  ;; Server: appends to wire stream 0 at $wire the format 8 form of the
+  ;; Server: appends to wire stream 0 at $wire the format 16 form of the
   ;; engine rect with gradient kind 8 at $command ($flags its flags): an
   ;; Image command of plane image $ordinal when its fill paints, then a
   ;; border-only rect when it paints a border of a width above 0 (the
@@ -633,7 +641,7 @@
         (f32.store offset=32 (local.get $at) (f32.const 0))))
     (local.get $ordinal))
 
-  ;; Server: writes the format 8 streams of the engine frame in slot $slot
+  ;; Server: writes the format 16 streams of the engine frame in slot $slot
   ;; into the slot's wire spans, numbering the fonts and the variation keys
   ;; of the connection. Returns 1, or -1.
   (func $remoteRasterEncodeFrame (param $state i32) (param $slot i32) (result i32)
@@ -889,7 +897,7 @@
         (select (local.get $offset) (local.get $count) (i32.ge_s (local.get $offset) (i32.const 0))) (local.get $number)))))
     (i32.load (i32.add (i32.load (local.get $order)) (i32.shl (local.get $number) (i32.const 2)))))
 
-  ;; Rewrites the format 8 gradient extension at $extension of a command
+  ;; Rewrites the format 16 gradient extension at $extension of a command
   ;; of opcode $opcode into the engine form in place, with the engine-only
   ;; flag STOPS_IN_SPACE: the raster plan reads the stops as the
   ;; components of the interpolation space. $stops is the number of wire
@@ -926,7 +934,7 @@
     (i32.store offset=4 align=1 (local.get $extension) (i32.mul (local.get $index) (global.get $renderer_engine_GRADIENT_STOP_ENTRY_SIZE)))
     (i32.const 1))
 
-  ;; Writes the engine text command of the format 8 text command at
+  ;; Writes the engine text command of the format 16 text command at
   ;; $command to $target. $glyphBytes is the length of wire stream 1.
   ;; Returns 1, or -1.
   (func $rrfmDecodeText (param $state i32) (param $command i32) (param $target i32) (param $glyphBytes i32) (param $offset i32) (result i32)
@@ -962,7 +970,7 @@
     (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_WEIGHT_AND_STYLE))
       (i32.or (local.get $weight)
         (i32.shl (i32.eq (i32.load8_u offset=52 (local.get $command)) (i32.const 1)) (global.get $renderer_engine_CMD_TEXT_STYLE_SHIFT))))
-    ;; A client's wire key k is variation key LANGUAGE_TABLE_MAX_ENTRIES + k.
+    ;; A client's wire key k is variation key EXTERNAL_VARIATION_KEY_BASE + k.
     (i32.store16 (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_OFFSET_VARIATIONS))
       (call $remoteRasterClientVariationKey (local.get $key)))
     (memory.copy (i32.add (local.get $target) (global.get $renderer_engine_CMD_TEXT_SIZE))
@@ -971,7 +979,7 @@
         (select (i32.const 24) (i32.const 0) (i32.and (local.get $flags) (i32.const 2)))))
     (i32.const 1))
 
-  ;; Client: writes the engine streams of the format 8 frame in slot
+  ;; Client: writes the engine streams of the format 16 frame in slot
   ;; $slot into the slot's engine spans. $revision becomes the revision of
   ;; the request table. Returns 1, or -1.
   (func $remoteRasterDecodeFrame (param $state i32) (param $slot i32) (param $revision i32) (result i32)
@@ -979,7 +987,7 @@
     (local $opcode i32) (local $flags i32) (local $target i32) (local $engineSize i32) (local $count i32) (local $index i32)
     (local $at i32) (local $end i32) (local $glyphBytes i32) (local $stops i32) (local $group i32) (local $source i32)
     (local $extension i32) (local $stream i32) (local $font i32)
-    ;; The lengths of format 8.
+    ;; The lengths of format 16.
     (local.set $glyphBytes (i32.load offset=4 (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_GLYPHS))))
     (if (i32.rem_u (local.get $glyphBytes) (global.get $GLINT_GLYPH_ENTRY_SIZE))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_STREAM_RECORD) (local.get $glyphBytes)
@@ -1166,7 +1174,7 @@
     ;; Stream 5: the engine header, the engine fonts of the glyph rows and
     ;; the engine path indices of the path rows (error 21 for a path kind
     ;; above 3 or an index outside the space of its kind; the offset is the
-    ;; field's byte offset in the format 8 stream).
+    ;; field's byte offset in the format 16 stream).
     (local.set $wire (call $remoteRasterWireSpan (local.get $state) (local.get $slot) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
     (local.set $length (i32.load offset=4 (local.get $wire)))
     (if (i32.eqz (local.get $length)) (then (return (i32.const 1))))
@@ -1196,7 +1204,7 @@
         (then
           (local.set $index (i32.load8_u (i32.add (local.get $at) (global.get $GLINT_REQUEST_PATH_KIND))))
           (local.set $source (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
-          ;; The field's offset in the format 8 stream.
+          ;; The field's offset in the format 16 stream.
           (local.set $offset (i32.add (i32.sub (i32.sub (local.get $at) (i32.load (local.get $engine)))
             (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)) (global.get $GLINT_REQUEST_HEADER_SIZE)))
           (if (i32.gt_u (local.get $index) (global.get $GLINT_PATH_KIND_TEXT_STROKE))

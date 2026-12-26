@@ -50,6 +50,36 @@ export function pathBounds({ text, strokeKind = 0, strokeWidth = 0, cap = 0, joi
   ].map(Math.fround);
 }
 
+// The kinds of the segments of a path text and the length of its shortest
+// segment that is longer than 0 (the distance from its start to its end):
+// { lines, curves, arcs, shortest }. The conformance coverage
+// (tools/glint-coverage.js) uses it to find curves, arcs and very short
+// segments in the paths of a clip.
+export function pathSegments(text) {
+  const bytes = typeof text === "string" ? encoder.encode(text) : text;
+  const facts = { lines: 0, curves: 0, arcs: 0, shortest: Infinity };
+  let currentX = 0, currentY = 0;
+  const to = (kind, x, y) => {
+    facts[kind]++;
+    const length = Math.hypot(x - currentX, y - currentY);
+    if (length > 0) facts.shortest = Math.min(facts.shortest, length);
+    currentX = x;
+    currentY = y;
+  };
+  parse(bytes.subarray(0, validLength(bytes)), {
+    move(x, y) {
+      currentX = x;
+      currentY = y;
+    },
+    line: (x, y) => to("lines", x, y),
+    close() {},
+    quadratic: (_controlX, _controlY, x, y) => to("curves", x, y),
+    cubic: (_firstX, _firstY, _secondX, _secondY, x, y) => to("curves", x, y),
+    arc: (_arc, x, y) => to("arcs", x, y),
+  });
+  return facts;
+}
+
 // The length of the valid prefix of path data: the data before the command
 // that holds the first error (SVG 2, "Error handling in path data"). When
 // that prefix still holds an error at its own end, nothing is valid.

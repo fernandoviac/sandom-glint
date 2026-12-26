@@ -18,9 +18,9 @@
   (global $REMOTE_RASTER_ERROR_CLIP_TARGET i32 (i32.const 35))
   ;; What a player does when the presentation time reaches the end of a
   ;; segment (remote_raster_clip_segment_end).
-  (global $REMOTE_RASTER_CLIP_SEGMENT_END_STOP i32 (i32.const 0))
-  (global $REMOTE_RASTER_CLIP_SEGMENT_END_LOOP i32 (i32.const 1))
-  (global $REMOTE_RASTER_CLIP_SEGMENT_END_CONTINUE i32 (i32.const 2))
+  (global $REMOTE_RASTER_CLIP_SEGMENT_END_STOP i32 (i32.const 0)) (; host ;)
+  (global $REMOTE_RASTER_CLIP_SEGMENT_END_LOOP i32 (i32.const 1)) (; host ;)
+  (global $REMOTE_RASTER_CLIP_SEGMENT_END_CONTINUE i32 (i32.const 2)) (; host ;)
   ;; The longest segment name in bytes.
   (global $remoteRasterClipNameLimit i32 (i32.const 255))
   ;; The fixed fields of a hotspot: x, y, width, height (f32 each) and the
@@ -66,13 +66,13 @@
     (i32.load offset=8 (call $remoteRasterClipSegmentAt (local.get $clip) (local.get $segment))))
 
   ;; The end time of segment $segment: the start of the next segment, or
-  ;; the duration for the last one.
+  ;; the end time of the clip for the last one.
   (func $remoteRasterClipSegmentEnd (param $clip i32) (param $segment i32) (result f64)
     (if (i32.lt_u (i32.add (local.get $segment) (i32.const 1))
           (i32.div_u (i32.load offset=4 (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipSegments)))
             (global.get $remoteRasterClipSegmentRow)))
       (then (return (call $remoteRasterClipSegmentStart (local.get $clip) (i32.add (local.get $segment) (i32.const 1))))))
-    (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+    (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))))
 
   ;; The presentation time of the last frame of segment $segment: the frame
   ;; before the start of the next segment, or the last frame of the clip.
@@ -607,18 +607,18 @@
   ;; The range that the player plays at presentation time $time: its start,
   ;; its end, and the presentation time of its last frame. In mode
   ;; continue, and in a clip without segments, the range is the clip: 0,
-  ;; the duration and the duration. Else it is the segment of $time, the
+  ;; the end time and the time of the last frame. Else it is the segment of $time, the
   ;; last segment that starts at or before it. The frames before the first
   ;; segment belong to no segment: they play on into the first segment, and
   ;; take its range.
   (func $remoteRasterClipRange (param $clip i32) (param $time f64) (result f64 f64 f64)
-    (local $count i32) (local $segment i32) (local $duration f64)
-    (local.set $duration (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
+    (local $count i32) (local $segment i32) (local $last f64)
+    (local.set $last (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipTime))))
     (local.set $count (i32.div_u (i32.load offset=4 (call $remoteRasterClipSpan (local.get $clip) (global.get $remoteRasterClipSegments)))
       (global.get $remoteRasterClipSegmentRow)))
     (if (i32.or (i32.eqz (local.get $count))
           (i32.eq (call $remoteRasterClipEndMode (local.get $clip)) (global.get $REMOTE_RASTER_CLIP_SEGMENT_END_CONTINUE)))
-      (then (return (f64.const 0) (local.get $duration) (local.get $duration))))
+      (then (return (f64.const 0) (f64.load (i32.add (local.get $clip) (global.get $remoteRasterClipDuration))) (local.get $last))))
     (block $found (loop $search
       (br_if $found (i32.ge_u (i32.add (local.get $segment) (i32.const 1)) (local.get $count)))
       (br_if $found (f64.gt (call $remoteRasterClipSegmentStart (local.get $clip) (i32.add (local.get $segment) (i32.const 1)))

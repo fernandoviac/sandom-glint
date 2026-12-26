@@ -1,6 +1,6 @@
 # Glint frame streams
 
-**Status:** NORMATIVE for format version 8. This document is part of
+**Status:** NORMATIVE for format version 16. This document is part of
 [the Glint stream format specification](specification.md). It defines the
 bytes of the six streams of a frame, and the rules that make a frame
 valid.
@@ -145,8 +145,10 @@ Every command starts with a 4-byte header.
 | 20 | `set-scroll` | 8 | Select the scroll entry of the next draws |
 | 22 | `scrollbar` | 8 | Paint the scrollbar rows of one scroller |
 | 23 | `color-glyph` | 12 | Draw a color glyph cache slot |
+| 24 | `push-pattern` | 56 | Start the tile of a pattern |
+| 25 | `pop-pattern` | 4 | Repeat the tile over the pattern's rectangle |
 
-Opcode 0, opcode 19, opcode 21 and opcodes 24 to 255 are not commands. A
+Opcode 0, opcode 19, opcode 21 and opcodes 26 to 255 are not commands. A
 frame that holds one is invalid: the client reports error 18.
 
 ### Rect (1)
@@ -382,7 +384,7 @@ A textured quad.
 | 12 | 4 | f32 | `width` | Width of the destination. CSS px. |
 | 16 | 4 | f32 | `height` | Height of the destination. CSS px. |
 | 20 | 16 | f32[4] | `source` | The source rectangle (x, y, width, height) as fractions 0 to 1 of the image, origin at the top-left. |
-| 36 | 1 | u8 | `kind` | The image kind: 0 a decoded image, 1 a color glyph bitmap. Another value is error 18. |
+| 36 | 1 | u8 | `kind` | The image kind: 0 a decoded image or a 2D canvas, 1 a color glyph bitmap. Another value is error 18. |
 | 37 | 3 | u8[3] | `reserved` | 0. |
 
 Extension: the transform extension (flag 0x01). The size is 40 or 64
@@ -402,9 +404,12 @@ bytes.
 - An index outside the space of its kind is error 18 (the value is the
   index). The index of kind 0 is less than 32768; the index of kind 1 is
   less than 16384.
-- Kind 0, a decoded image: when `flags & 0x04` is 0 the destination snaps
-  (see "Pixel snapping"), also with a transform. The client samples the
-  source rectangle into the destination.
+- Kind 0, a decoded image or a 2D canvas: when `flags & 0x04` is 0 the
+  destination snaps (see "Pixel snapping"), also with a transform. The
+  client samples the source rectangle into the destination. The index
+  holds the pixels of an Image message, or the bitmap that the command
+  list of a Canvas message draws ("Canvas (19)" in
+  [the resources](resources.md)).
 - Kind 1, a color glyph bitmap: `x`, `y`, `width`, `height` are the em
   square above the glyph origin: the origin is `(x, y + height)` and the
   font size is `height`. The glyph box of the Image message places the
@@ -591,7 +596,10 @@ segments. The client applies them in order.
 
 | Offset | Size | Type | Field | Meaning |
 | --- | --- | --- | --- | --- |
-| 0 | 1 | u8 | `kind` | 1 matrix, 2 blur, 3 drop shadow. |
+| 0 | 1 | u8 | `kind` | 1 to 13 (below). |
+| 1 | 1 | u8 | `input` | Kinds 5 to 12: the slot that the segment reads. Other kinds: 0. |
+| 2 | 1 | u8 | `secondInput` | Kinds 8 and 9: the slot of the second input. Other kinds: 0. |
+| 3 | 1 | u8 | `output` | Kinds 4 to 12: the slot that the segment writes. Other kinds: 0. |
 | 4 | 80 | f32[20] | `values` | The values of the kind (below). |
 
 | Kind | `values` |
@@ -599,6 +607,24 @@ segments. The client applies them in order.
 | 1 matrix | A 4 × 5 color matrix, row major: rows R, G, B, A; columns R, G, B, A and a constant. `out[r] = Σ m[r][c] × in[c] + m[r][4]`. |
 | 2 blur | 0: sigma x, 1: sigma y. CSS px, through the element transform. Values 2 to 19 are 0. |
 | 3 drop shadow | 0: dx, 1: dy (CSS px, through the linear part of the element transform), 2: sigma x, 3 to 6: color, 7: sigma y. Values 8 to 19 are 0. |
+| 4 flood | 0 to 3: the premultiplied color; 4 to 7: the rectangle x0, y0, x1, y1 in frame CSS px that the flood fills. |
+| 5 slot matrix | As kind 1, from slot `input` to slot `output`. |
+| 6 slot blur | As kind 2, from slot `input` to slot `output`. |
+| 7 offset | 0: dx, 1: dy in frame CSS px. The client samples the input bilinearly. |
+| 8 composite | 0: the operator, 1 over, 2 in, 3 out, 4 atop, 5 xor, 6 arithmetic; 1 to 4: k1 to k4 of arithmetic. `input` is the source, `secondInput` the destination. |
+| 9 blend | `input` over `secondInput`. Values are 0. |
+| 10 morphology | 0: 1 erode, 2 dilate; 1: radius x, 2: radius y in frame CSS px. The client truncates each radius to whole device pixels. |
+| 11 color space | 0: 1 sRGB to linear light, 2 linear light to sRGB, on unpremultiplied color. |
+| 12 clip | 0 to 3: the rectangle x0, y0, x1, y1 in frame CSS px. The output is the input inside it and transparent outside. |
+| 13 source | Stores the group's content in slot 0. Values are 0. |
+
+Kinds 4 to 13 are the stages of an SVG filter program. A slot is an
+intermediate image of the group, 0 to 255. Every slot holds premultiplied
+color. A segment of kinds 4 to 12 reads its input slots and writes its
+output slot, which becomes the current image of the group. A segment of
+kinds 1 to 3 works on the current image. A segment that reads a slot
+before a segment of the list writes it makes the frame invalid (failure
+22).
 
 The values that a kind does not use must be 0. The client draws a blur as
 three box blurs on each axis with the box width `floor(σ × s × 1.8799712 +
@@ -759,6 +785,39 @@ under the current clip state. A marker without rows paints nothing. The
 producer wraps each marker in the clips of its scroller; the viewport
 marker comes after all other paint, without a clip.
 
+### Push pattern (24) and pop pattern (25)
+
+<!-- record: push-pattern 56 -->
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | u8 | `opcode` | 24. |
+| 4 | 4 | f32 | `tileWidth` | The tile's width in tile units, above 0. |
+| 8 | 4 | f32 | `tileHeight` | The tile's height in tile units, above 0. |
+| 12 | 24 | f32[6] | `transform` | The affine map (a, b, c, d, e, f) of tile units to the CSS px of the frame, with a nonzero determinant. |
+| 36 | 4 | f32 | `destX` | The repeated rectangle's left edge in tile units: a whole number of tiles. |
+| 40 | 4 | f32 | `destY` | Its top edge in tile units: a whole number of tiles. |
+| 44 | 4 | f32 | `destWidth` | Its width in tile units: a whole number of tiles, above 0. |
+| 48 | 4 | f32 | `destHeight` | Its height in tile units: a whole number of tiles, above 0. |
+
+<!-- record: pop-pattern 4 -->
+
+| Offset | Size | Type | Field | Meaning |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | u8 | `opcode` | 25. |
+
+The commands between a push pattern and its pop pattern paint one tile of
+an SVG pattern (SVG 2, 14.3): the tile from (0, 0) to (`tileWidth`,
+`tileHeight`) in tile units, which the commands' CSS px are, without the
+clip state, the scroll reference and the groups open at the push. The
+client renders them into a texture of the tile at whole texels and the
+device pixels of a tile unit, and the pop pattern draws that texture
+repeated over the repeated rectangle, mapped by `transform`, with the
+scroll offset of the current scroll reference and through the clip state
+of the push pattern. Set scroll between them changes no scroll reference
+of the tile; the scroll reference after the pop pattern is the one at the
+push pattern. A pattern may hold another pattern, 16 deep at most.
+
 ### Order of the commands
 
 The opening and closing commands nest on two stacks. The clips nest on the
@@ -777,6 +836,7 @@ The other opening and closing commands nest on the group stack:
 | Push mask layer (13) | Pop mask layer (14) |
 | Push background (15) | Pop background (18) |
 | Push blend layer (16) | Pop blend layer (17) |
+| Push pattern (24) | Pop pattern (25) |
 
 - A pop clip closes the innermost open push clip. A closing command of
   the group stack must close the innermost open command of the group
@@ -1054,13 +1114,14 @@ drawn: the client reports the error and closes the connection.
 | 12 | PATH_ROW | An SVG path or a path-mask entry without a path row in stream 5. | The path index | 0 |
 | 13 | CLIP_AFFINE | A clip entry with AFFINE whose affine has no inverse. | The entry index | 0 |
 | 14 | IMAGE_INDEX | An Image command whose image index is outside the space of its image kind. | The image index | The size of the space |
-| 15 | FILTER_KIND | A filter segment kind outside 1 to 3. | The kind | 3 |
+| 15 | FILTER_KIND | A filter segment kind outside 1 to 13. | The kind | 13 |
 | 16 | MASK_LAYER | A mask layer mode above 2 or a composite above 3. | The mode or the composite | 2 or 3 |
 | 17 | INTERPOLATION | A gradient interpolation space above 14. | The space | 14 |
 | 18 | PAYLOAD | A frame whose plan needs more bytes than a plan holds (2 GiB). | The KiB that the frame needs | The KiB that a plan holds |
 | 19 | ALLOCATION | The client could not allocate the plan. | The byte count | 0 |
 | 20 | COMPOSITE | A push group composite operator above 13. | The operator | 13 |
 | 21 | SCROLLBAR_ROWS | Scrollbar rows that the client cannot address. | The row count | 0 |
+| 22 | FILTER_SLOT | A filter segment that reads a slot that no earlier segment of the list writes. | The slot | 0 |
 
 Failures 18, 19 and 21 come from the limits of the client, not from a
 rule of this document. Step 2 finds a break of the rules of failures 1,
