@@ -43,12 +43,8 @@
 //
 // The renderer core makes every decision about a message. This module
 // copies bytes, runs zstd, and calls the renderer.
-import { DomCore } from "sandom/src/dom-wasm/core.js";
-import { readSvgPathDefinition } from "sandom/src/dom-wasm/record-readers.generated.js";
-import { SAMPLE_TYPES } from "sandom/src/image-data.js";
-import { createSceneRendererRuntime } from "sandom/src/scene-renderer.js";
-import { colorRuntime } from "sandom/src/wasm/color-runtime.js";
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { createPaintRenderer, paintEnumName, readSvgPathDefinition, SAMPLE_TYPES } from "sandom/paint";
+import { glintConstant } from "./glint-constants.js";
 import { createCanvasHoldings } from "./raster-canvas.js";
 import { createDrawingRenderer } from "./raster-drawing.js";
 import { remoteRasterError } from "./raster-stream-error.js";
@@ -70,22 +66,22 @@ const hasStreamFormat = (format) => {
   }
 };
 const DECOMPRESS = new Map([
-  [layoutConstant("REMOTE_RASTER_CODEC_DEFLATE_RAW"), streamDecompress("deflate-raw")],
-  [layoutConstant("REMOTE_RASTER_CODEC_NONE"), (bytes) => bytes],
+  [glintConstant("REMOTE_RASTER_CODEC_DEFLATE_RAW"), streamDecompress("deflate-raw")],
+  [glintConstant("REMOTE_RASTER_CODEC_NONE"), (bytes) => bytes],
 ]);
 if (hasStreamFormat("zstd")) {
-  DECOMPRESS.set(layoutConstant("REMOTE_RASTER_CODEC_ZSTD"), streamDecompress("zstd"));
+  DECOMPRESS.set(glintConstant("REMOTE_RASTER_CODEC_ZSTD"), streamDecompress("zstd"));
 } else if (globalThis.Deno !== undefined) {
   const zlib = await import("node:zlib");
-  DECOMPRESS.set(layoutConstant("REMOTE_RASTER_CODEC_ZSTD"), (bytes) => zlib.zstdDecompressSync(bytes));
+  DECOMPRESS.set(glintConstant("REMOTE_RASTER_CODEC_ZSTD"), (bytes) => zlib.zstdDecompressSync(bytes));
 }
 const ACCEPTED_CODECS = [...DECOMPRESS.keys()].reduce((bits, codec) => bits | codec, 0);
-const FONT_SOURCE_CANVAS_DATA = layoutConstant("REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA");
+const FONT_SOURCE_CANVAS_DATA = glintConstant("REMOTE_RASTER_FONT_SOURCE_CANVAS_DATA");
 
 const KIND = Object.freeze(Object.fromEntries(
   ["HELLO", "CONFIGURATION", "FONT", "GLYPHS", "COLOR_GLYPH", "IMAGE", "IMAGE_RELEASE", "PATH", "KEYFRAME", "DELTA", "DOCUMENT_STATE", "SESSION_STATE", "VARIATION",
     "CANVAS_DATA", "CANVAS", "REFUSED", "CONTROL_REQUEST", "FOLDER_REQUEST"]
-    .map((name) => [name, layoutConstant(`REMOTE_RASTER_KIND_${name}`)]),
+    .map((name) => [name, glintConstant(`REMOTE_RASTER_KIND_${name}`)]),
 ));
 
 // The bit of each grant of a Session state message (sandom-glint
@@ -94,7 +90,7 @@ export const GRANT = Object.freeze(Object.fromEntries(
   [["takeControl", "TAKE_CONTROL"], ["requestControl", "REQUEST_CONTROL"], ["input", "INPUT"], ["paste", "PASTE"],
     ["copyOut", "COPY_OUT"], ["upload", "UPLOAD"], ["download", "DOWNLOAD"], ["folderRead", "FOLDER_READ"],
     ["folderWrite", "FOLDER_WRITE"], ["seeParticipants", "SEE_PARTICIPANTS"]]
-    .map(([key, name]) => [key, BigInt(layoutConstant(`REMOTE_RASTER_GRANT_${name}`))]),
+    .map(([key, name]) => [key, BigInt(glintConstant(`REMOTE_RASTER_GRANT_${name}`))]),
 ));
 
 // Whether the grants `grants` (a BigInt) hold the grant of bit `bit`.
@@ -102,12 +98,8 @@ export function granted(grants, bit) {
   return ((grants >> bit) & 1n) === 1n;
 }
 
-// The name of `value` in the color runtime enumeration `name`.
-function enumName(name, value) {
-  const entry = Object.entries(colorRuntime().abi.enums[name]).find(([, number]) => number === value);
-  if (entry === undefined) throw new RangeError(`A remote raster image names ${name} ${value}, which the color runtime does not define`);
-  return entry[0];
-}
+// The name of `value` in the enumeration `name` of an image descriptor.
+const enumName = paintEnumName;
 
 export async function connectRemoteRaster(socket, {
   onFrame,
@@ -121,7 +113,7 @@ export async function connectRemoteRaster(socket, {
   // server closing the connection.
   onFailure = (error) => globalThis.reportError(error),
   readback = "float32",
-  runtime = null,
+  renderer = null,
   // The codec bits this client offers; by default every codec the host
   // decompresses.
   codecs = ACCEPTED_CODECS,
@@ -130,22 +122,22 @@ export async function connectRemoteRaster(socket, {
   drawDrawing = null,
   // A rectangle of each frame's visible rectangle (CSS px, { x, y, width,
   // height }) that the client draws instead of the whole frame, on a target
-  // of its device pixels (Sandom's renderPlanInputs), or null.
+  // of its device pixels (Sandom's paint renderer), or null.
   tile = null,
 } = {}) {
   if (typeof onFrame !== "function") throw new TypeError("connectRemoteRaster takes an onFrame(result, frame) function");
-  // The server sends at once; messages wait until the runtime exists.
+  // The server sends at once; messages wait until the renderer exists.
   const early = [];
   let deliver = (data) => early.push(data);
   socket.binaryType = "arraybuffer";
   socket.addEventListener("message", (event) => deliver(event.data));
-  // A runtime of its own: its engine holds only the server's fonts, at the
-  // server's indices. The client releases a runtime it made at close.
-  const ownsRuntime = runtime === null;
-  runtime ??= await createSceneRendererRuntime({ core: new DomCore() });
+  // A renderer of its own: its engine holds only the server's fonts, at the
+  // server's indices. The client releases a renderer it made at close.
+  const ownsRenderer = renderer === null;
+  renderer ??= await createPaintRenderer();
   const drawings = drawDrawing === null ? createDrawingRenderer() : null;
   drawDrawing ??= drawings.draw;
-  const engine = runtime.assetIdentities.engine;
+  const engine = renderer.engine;
   const exports = engine.exports;
   let state = exports.remote_raster_endpoint_create();
   const memory = () => new Uint8Array(engine.memory.buffer);
@@ -275,15 +267,15 @@ export async function connectRemoteRaster(socket, {
       naturalHeight: descriptor.height,
       descriptor,
       contentsOpaque: field(2) === 1,
-      ...(field(1) === layoutConstant("REMOTE_RASTER_IMAGE_GLYPH_BITMAP")
+      ...(field(1) === glintConstant("REMOTE_RASTER_IMAGE_GLYPH_BITMAP")
         ? { glyphBox: [field(3), field(4), field(5), field(6), field(7)] }
         : {}),
     };
   }
 
   async function drawFrame() {
-    // The runtime decodes the frame when its turn comes: the frames of the
-    // runtime's other clients share its engine's glyph buffer.
+    // The renderer decodes the frame when its turn comes: the frames of the
+    // renderer's other clients share its engine's glyph buffer.
     const frame = {
       configuration,
       decode: () => check(exports.remote_raster_frame_decode(state), "frame decode"),
@@ -300,20 +292,20 @@ export async function connectRemoteRaster(socket, {
       readback,
       tile,
     };
-    const result = await runtime.renderPlanInputs(frame);
+    const result = await renderer.render(frame);
     const sequence = exports.remote_raster_sequence(state);
     // The first frame of a connection after restart() read every resource
     // that it keeps: the others of the connection before go.
     retiredPaths = null;
     if (retiredImages !== null) {
       for (const imageIndex of retiredImages) {
-        runtime.setPlanImage(imageIndex, null);
+        renderer.setImage(imageIndex, null);
         imageMessages.delete(imageIndex);
       }
       retiredImages = null;
       canvases.releaseRetired();
       exports.remote_raster_endpoint_release_retired(state);
-      runtime.releaseRetiredGlyphAtlases();
+      renderer.releaseRetiredGlyphAtlases();
     }
     await onFrame(result, { sequence, configuration });
     socket.send(message(exports.remote_raster_acknowledge(state, sequence), "acknowledge"));
@@ -382,13 +374,13 @@ export async function connectRemoteRaster(socket, {
       if (kept) return null;
       await decompress("image");
       canvases.release(imageIndex);
-      runtime.setPlanImage(imageIndex, readImage());
+      renderer.setImage(imageIndex, readImage());
       imageMessages.set(imageIndex, bytes);
       return null;
     }
     if (kind === KIND.IMAGE_RELEASE) {
       const imageIndex = exports.remote_raster_resource_index(state);
-      runtime.setPlanImage(imageIndex, null);
+      renderer.setImage(imageIndex, null);
       canvases.release(imageIndex);
       planImages.delete(imageIndex);
       retiredImages?.delete(imageIndex);
@@ -410,7 +402,7 @@ export async function connectRemoteRaster(socket, {
       const { entry, adopted } = canvases.canvas(imageIndex, receivedIdentity(), retiredImages?.has(imageIndex) === true);
       retiredImages?.delete(imageIndex);
       imageMessages.delete(imageIndex);
-      if (!adopted) runtime.setPlanImage(imageIndex, entry);
+      if (!adopted) renderer.setImage(imageIndex, entry);
       planImages.add(imageIndex);
       return null;
     }
@@ -574,7 +566,7 @@ export async function connectRemoteRaster(socket, {
     };
   }
   return Object.freeze({
-    runtime,
+    renderer,
     // A page message of the worker input protocol (Sandom's src/dom/worker-input.js).
     sendInput,
     resize,
@@ -642,28 +634,28 @@ export async function connectRemoteRaster(socket, {
       });
     },
     // Returns a promise that settles once the connection's resources, the
-    // endpoint and, for a runtime the client made, its render contexts and
+    // endpoint and, for a renderer the client made, its render contexts and
     // devices are released: the plan images it set, and in the engine the
     // fonts it registered and the Color glyph slots it installed
     // (remote_raster_endpoint_destroy) with the glyph atlases of the fonts
-    // that the release freed, so a runtime plays connection after
-    // connection without growth (runtime.resourceCounts()).
+    // that the release freed, so a renderer plays connection after
+    // connection without growth (renderer.resourceCounts()).
     close() {
       closing = true;
       socket.close();
       input?.close();
       // A message in progress finishes first; later messages skip.
       work = work.then(() => {
-        for (const imageIndex of [...planImages, ...(retiredImages ?? [])]) runtime.setPlanImage(imageIndex, null);
+        for (const imageIndex of [...planImages, ...(retiredImages ?? [])]) renderer.setImage(imageIndex, null);
         planImages.clear();
         retiredImages = null;
         imageMessages.clear();
         canvases.close();
         exports.remote_raster_endpoint_destroy(state);
-        runtime.releaseRetiredGlyphAtlases();
+        renderer.releaseRetiredGlyphAtlases();
       });
       if (drawings !== null) work = work.then(() => drawings.close());
-      if (ownsRuntime) work = work.then(() => runtime.releaseRenderContexts());
+      if (ownsRenderer) work = work.then(() => renderer.release());
       return work;
     },
   });

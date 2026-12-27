@@ -75,7 +75,7 @@ await player.close();
 | --- | --- |
 | `@sandom/glint/install-core` | Makes the Glint core the renderer core of a Deno, Node or Bun process. |
 | `@sandom/glint/raster-clip` | `createRemoteRasterClipRecorder`, `openRemoteRasterClip`, `clipSegments`, `clipParts` and `frameDigests`. |
-| `@sandom/glint/raster-clip-player` | `openGlintClip`, the clip player. |
+| `@sandom/glint/raster-clip-player` | `openGlintClip`, the clip player. Its option `renderer` takes a paint renderer of Sandom (`createPaintRenderer` of `sandom/paint`) that plays clip after clip; without it, the player makes one on `graphicsDevice`. |
 | `@sandom/glint/raster-stream-server` | The Glint server of a render surface. |
 | `@sandom/glint/raster-stream-client` | The Glint client, which draws the frames of a server. |
 | `@sandom/glint/raster-stream-error` | `RemoteRasterError`, the error of the Glint core. |

@@ -34,8 +34,8 @@
 //
 // The renderer core makes every decision about a message. This module
 // copies bytes, runs the codec, moves messages and keeps the roles.
-import { colorRuntime } from "sandom/src/wasm/color-runtime.js";
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { paintEnumValue } from "sandom/paint";
+import { glintConstant } from "./glint-constants.js";
 import { createCanvasData } from "./raster-canvas.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 import { readInputRecord, writeDocumentStateRecord } from "./raster-records.js";
@@ -44,16 +44,16 @@ const STREAMS = ["commands", "glyphs", "scrollTable", "gradientStops", "scrollba
 const KIND = Object.freeze(Object.fromEntries(
   ["KEYFRAME", "DELTA", "ACKNOWLEDGE", "INPUT", "SIZE", "DOCUMENT_STATE", "HELLO", "TAKE_CONTROL", "REQUEST_CONTROL",
     "CONTROL_ANSWER", "FOLDER_SHARED", "FOLDER_CLOSED", "FOLDER_ANSWER"]
-    .map((name) => [name, layoutConstant(`REMOTE_RASTER_KIND_${name}`)]),
+    .map((name) => [name, glintConstant(`REMOTE_RASTER_KIND_${name}`)]),
 ));
 // The grants of each client: every grant of the specification's table
 // whose channel this server has. It has no shared folders: a client's
 // Folder shared or Folder closed gets one Refused that names Folder read.
 const GRANTS = ["TAKE_CONTROL", "REQUEST_CONTROL", "INPUT", "PASTE", "COPY_OUT", "SEE_PARTICIPANTS"]
-  .reduce((bits, name) => bits | (1 << layoutConstant(`REMOTE_RASTER_GRANT_${name}`)), 0);
+  .reduce((bits, name) => bits | (1 << glintConstant(`REMOTE_RASTER_GRANT_${name}`)), 0);
 const IMAGE_KIND = Object.freeze({
-  decoded: layoutConstant("REMOTE_RASTER_IMAGE_DECODED"),
-  glyphBitmap: layoutConstant("REMOTE_RASTER_IMAGE_GLYPH_BITMAP"),
+  decoded: glintConstant("REMOTE_RASTER_IMAGE_DECODED"),
+  glyphBitmap: glintConstant("REMOTE_RASTER_IMAGE_GLYPH_BITMAP"),
 });
 
 // The codecs this server compresses with, by codec bit. A browser has no
@@ -63,16 +63,16 @@ const zlib = globalThis.Deno !== undefined || globalThis.process?.versions?.node
   ? (await import("node:zlib")).default
   : null;
 const COMPRESS = new Map([
-  [layoutConstant("REMOTE_RASTER_CODEC_NONE"), (bytes) => bytes.slice()],
+  [glintConstant("REMOTE_RASTER_CODEC_NONE"), (bytes) => bytes.slice()],
   ...(zlib === null ? [] : [
-    [layoutConstant("REMOTE_RASTER_CODEC_ZSTD"), (bytes) => zlib.zstdCompressSync(bytes)],
-    [layoutConstant("REMOTE_RASTER_CODEC_DEFLATE_RAW"), (bytes) => zlib.deflateRawSync(bytes)],
+    [glintConstant("REMOTE_RASTER_CODEC_ZSTD"), (bytes) => zlib.zstdCompressSync(bytes)],
+    [glintConstant("REMOTE_RASTER_CODEC_DEFLATE_RAW"), (bytes) => zlib.deflateRawSync(bytes)],
   ]),
 ]);
 // The codec bits that this host compresses: the core chooses among them.
 const WRITTEN = [...COMPRESS.keys()].reduce((bits, codec) => bits | codec, 0);
 const ENTRY = Object.freeze(Object.fromEntries(["DECODED", "GLYPH_BITMAP", "CANVAS", "CLIENT_DRAWN", "NO_RASTER", "CANVAS_COMMANDS"]
-  .map((name) => [name, layoutConstant(`REMOTE_RASTER_ENTRY_${name}`)])));
+  .map((name) => [name, glintConstant(`REMOTE_RASTER_ENTRY_${name}`)])));
 
 // The entry kind of a host image entry, as remote_raster_image_present
 // reads it. A 2D canvas, and a canvas without a context, give their
@@ -299,15 +299,14 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
       throw new Error(`Image ${imageIndex} of kind ${entry.kind} has no pixel descriptor that a remote raster client can draw`);
     }
     const pixels = new Uint8Array(descriptor.pixels.buffer, descriptor.pixels.byteOffset, descriptor.pixels.byteLength);
-    const { enums } = colorRuntime().abi;
     const encoding = descriptor.colorEncoding;
     const box = entry.glyphBox ?? [0, 0, 0, 0, 0];
     const target = client.check(core.exports.remote_raster_image(client.state, imageIndex,
       entry.glyphBox ? IMAGE_KIND.glyphBitmap : IMAGE_KIND.decoded, entry.contentsOpaque === true ? 1 : 0,
       box[0], box[1], box[2], box[3], box[4],
       descriptor.width, descriptor.height, descriptor.rowStride,
-      enums.layout[descriptor.channelLayout], enums.sample[descriptor.sampleType], descriptor.bitsPerSample,
-      enums.alpha[descriptor.alphaMode], enums.transfer[encoding.transferFunction], enums.primaries[encoding.primaries],
+      paintEnumValue("layout", descriptor.channelLayout), paintEnumValue("sample", descriptor.sampleType), descriptor.bitsPerSample,
+      paintEnumValue("alpha", descriptor.alphaMode), paintEnumValue("transfer", encoding.transferFunction), paintEnumValue("primaries", encoding.primaries),
       encoding.transferFunction === "gamma" ? encoding.transferFunctionParameters : NaN,
       encoding.referenceWhiteLuminance,
       descriptor.sampleType === "float16" && descriptor.canvasToneMapping === "standard" ? 1 : 0,
@@ -640,7 +639,7 @@ export function createRemoteRasterServer({ core, onTargets = () => {} }) {
     if (kind === KIND.FOLDER_SHARED || kind === KIND.FOLDER_CLOSED) {
       if (client.folderRefused) return;
       client.folderRefused = true;
-      client.send(client.message(core.exports.remote_raster_refused(state, layoutConstant("REMOTE_RASTER_GRANT_FOLDER_READ")), "refused"));
+      client.send(client.message(core.exports.remote_raster_refused(state, glintConstant("REMOTE_RASTER_GRANT_FOLDER_READ")), "refused"));
       return;
     }
     // This server sends no Folder request: an answer changes nothing.

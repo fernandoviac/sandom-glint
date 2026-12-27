@@ -3,13 +3,13 @@
 // "Errors"; the clip errors, codes 24 to 35, are those of sandom-glint
 // docs/clips.md, "Errors"). A caller reads them as fields, for example
 // code 10 and the format version of a clip that this Sandom cannot read.
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { glintConstant } from "./glint-constants.js";
 
-const FIRST_CLIP_ERROR = layoutConstant("REMOTE_RASTER_ERROR_CLIP_HEADER");
+const FIRST_CLIP_ERROR = glintConstant("REMOTE_RASTER_ERROR_CLIP_HEADER");
 // The stream errors after the clip errors (the 2D canvas messages).
-const FIRST_CANVAS_ERROR = layoutConstant("REMOTE_RASTER_ERROR_CANVAS_LAYOUT");
+const FIRST_CANVAS_ERROR = glintConstant("REMOTE_RASTER_ERROR_CANVAS_LAYOUT");
 // The error of a clip edit (core/remote-raster-edit.watpart).
-const EDIT_ERROR = layoutConstant("REMOTE_RASTER_ERROR_EDIT_RESOURCES");
+const EDIT_ERROR = glintConstant("REMOTE_RASTER_ERROR_EDIT_RESOURCES");
 
 export class RemoteRasterError extends Error {
   name = "RemoteRasterError";

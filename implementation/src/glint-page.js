@@ -21,9 +21,9 @@
 // controller's is a render target with a render surface of its own over the
 // same document; the controller's surface is the primary one, whose
 // viewport the document's script reads.
-import { createSandomDOM } from "sandom/src/dom/dom.js";
-import { serveWorkerInput } from "sandom/src/dom/worker-input.js";
-import { SandomViewport } from "sandom/src/dom/viewport.js";
+import { createRenderSurface, createSandomDOM } from "sandom/dom";
+import { sharedDomCore } from "sandom/dom-wasm/core";
+import { serveWorkerInput } from "sandom";
 import { createRemoteRasterServer } from "./raster-stream-server.js";
 
 // The clock options of the document and its render surface
@@ -34,14 +34,16 @@ const CLOCK_OPTIONS = ["now", "requestFrame", "cancelFrame"];
 // ({ now, requestFrame, cancelFrame }) is the frame clock of the document
 // and its render surface, or null for the host's real clock.
 // `editingPlatform` ("mac", "windows" or "linux") is the page's editing
-// platform; by default the host's. `onInput()`,
+// platform; by default the host's. `core` is the DOM core of the document:
+// Sandom's shared core by default, or the `core` of the Sandom runtime
+// that made the document. `onInput()`,
 // when given, runs after each input record of the controller reached the
 // document. Returns `attach(socket)`, which serves one open WebSocket until
 // it closes; `viewed`, which resolves once the first controller's viewport
 // laid the page out and its first frame went out; `surface()`, the render
 // surface from then on; `session`, the clients and the controller; and
 // `shutdown()`.
-export function presentDomPageOverGlint(document, { clock = null, onInput = null, editingPlatform = undefined } = {}) {
+export function presentDomPageOverGlint(document, { clock = null, onInput = null, editingPlatform = undefined, core = sharedDomCore } = {}) {
   if (clock !== null && CLOCK_OPTIONS.some((name) => typeof clock[name] !== "function")) {
     throw new TypeError(`presentDomPageOverGlint: clock has the functions ${CLOCK_OPTIONS.join(", ")}, or is null for the real clock`);
   }
@@ -54,7 +56,7 @@ export function presentDomPageOverGlint(document, { clock = null, onInput = null
   const targets = new Map();
   let surface = null;
   const raster = createRemoteRasterServer({
-    core: document._domCore,
+    core,
     onTargets(viewports) {
       for (const [key, target] of targets) {
         if (viewports.some((viewport) => viewport.key === key)) continue;
@@ -63,9 +65,12 @@ export function presentDomPageOverGlint(document, { clock = null, onInput = null
       }
       for (const viewport of viewports) {
         if (targets.has(viewport.key)) continue;
-        // A viewport of its own: the DOM's viewport is the controller's.
-        const target = dom.createRenderSurface(root, {
-          viewport: new SandomViewport({ width: viewport.width, height: viewport.height, deviceScale: viewport.deviceScale }),
+        // A viewport of its own: the DOM's viewport is the controller's,
+        // and Sandom's createRenderSurface gives a surface its own.
+        const target = createRenderSurface(root, {
+          viewportWidth: viewport.width,
+          viewportHeight: viewport.height,
+          deviceScale: viewport.deviceScale,
           graphicsBackend: "plan",
           onRasterPlan: raster.onRasterPlanOf(viewport.key),
           ...clockOptions,

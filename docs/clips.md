@@ -300,8 +300,9 @@ The player draws the frame of a presentation time with the pixels of a
 client that receives every message of the clip from its start up to that
 frame.
 
-A player that plays clip after clip keeps one runtime. The start of a
-second clip in a running runtime, open to first frame drawn (a dashboard
+A player that plays clip after clip keeps one paint renderer of Sandom
+(`createPaintRenderer` of `sandom/paint`) and gives it to each player as
+the option `renderer`. The start of a second clip in a running renderer, open to first frame drawn (a dashboard
 clip of 640 × 400 at scale 2), should take at most 20 ms in Chrome, 40 ms
 in Deno and 60 ms in Firefox.
 

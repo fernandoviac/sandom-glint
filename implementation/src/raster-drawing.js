@@ -2,7 +2,7 @@
 // "Document drawing (data kind 3)"): the frame of an image document, such
 // as an SVG image, that a Canvas data message carries as the messages of
 // one frame. The renderer draws each drawing into a bitmap of the size of
-// its Configuration, with a client endpoint and a renderer runtime of its
+// its Configuration, with a client endpoint and a paint renderer of its
 // own (src/raster-stream-client.js), and gives the image entry of that
 // bitmap, which an Image command and a command list draw.
 //
@@ -11,13 +11,12 @@
 //   ...
 //   await drawings.close();
 //
-// The runtimes are in SVG image mode (Sandom's `svgImageRasterMode`), as
-// Sandom's SVG image runtime that rasters an SVG image locally is: the
+// The renderers are in SVG image mode (Sandom's `svgImageRasterMode`), as
+// Sandom's SVG image renderer that rasters an SVG image locally is: the
 // bitmap of a drawing has the pixels of a local raster of the image. A
-// drawing that holds drawings draws them first, each depth with a runtime
+// drawing that holds drawings draws them first, each depth with a renderer
 // of its own, so that the image and path indices of the depths stay apart.
-import { DomCore } from "sandom/src/dom-wasm/core.js";
-import { createSceneRendererRuntime } from "sandom/src/scene-renderer.js";
+import { createPaintRenderer } from "sandom/paint";
 import { connectRemoteRaster } from "./raster-stream-client.js";
 
 // The socket of a drawing's client: the drawing holds the server's side,
@@ -29,11 +28,11 @@ const drawingSocket = () => ({
   close() {},
 });
 
-// `graphicsDevice` is the GPU device of the drawing runtimes (null for
+// `graphicsDevice` is the GPU device of the drawing renderers (null for
 // Sandom's default).
 export function createDrawingRenderer({ graphicsDevice = null } = {}) {
-  // For each depth: its runtime (a Promise) and the chain of its draws,
-  // which take turns, as one client draws at a time on a runtime.
+  // For each depth: its renderer (a Promise) and the chain of its draws,
+  // which take turns, as one client draws at a time on a renderer.
   const depths = [];
   // The image entry of each drawing that this renderer drew, by its
   // identity (hex): the bitmap depends on the payload alone.
@@ -42,17 +41,17 @@ export function createDrawingRenderer({ graphicsDevice = null } = {}) {
 
   function depthAt(depth) {
     depths[depth] ??= {
-      runtime: createSceneRendererRuntime({ core: new DomCore(), graphicsDevice, svgImageRasterMode: true }),
+      renderer: createPaintRenderer({ graphicsDevice, svgImageMode: true }),
       turn: Promise.resolve(),
     };
     return depths[depth];
   }
 
-  async function drawNow(payload, fontFile, runtime, depth) {
+  async function drawNow(payload, fontFile, renderer, depth) {
     let frame = null;
     let failure = null;
     const client = await connectRemoteRaster(drawingSocket(), {
-      runtime,
+      renderer,
       drawing: payload,
       fontFile,
       readback: "float32",
@@ -104,7 +103,7 @@ export function createDrawingRenderer({ graphicsDevice = null } = {}) {
     let entry = drawn.get(name);
     if (entry === undefined) {
       const at = depthAt(depth);
-      entry = at.turn.then(async () => drawNow(payload, fontFile, await at.runtime, depth));
+      entry = at.turn.then(async () => drawNow(payload, fontFile, await at.renderer, depth));
       at.turn = entry.then(() => {}, () => {});
       drawn.set(name, entry);
       entry.catch(() => {
@@ -116,14 +115,14 @@ export function createDrawingRenderer({ graphicsDevice = null } = {}) {
 
   return Object.freeze({
     draw,
-    // Releases the render contexts of the runtimes that the renderer made.
+    // Releases the render contexts of the renderers that the renderer made.
     async close() {
       if (closed) return;
       closed = true;
       drawn.clear();
       for (const at of depths.splice(0)) {
         await at.turn;
-        await (await at.runtime).releaseRenderContexts();
+        await (await at.renderer).release();
       }
     },
   });

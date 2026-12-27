@@ -4,12 +4,12 @@
 // (Sandom's src/dom/worker-input.js) that they carry. The renderer core writes and
 // reads each record field by field; this module gives it the fields of a
 // message and builds a message from the fields it read.
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { glintConstant } from "./glint-constants.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 
-const KIND_INPUT = layoutConstant("REMOTE_RASTER_KIND_INPUT");
-const KIND_DOCUMENT_STATE = layoutConstant("REMOTE_RASTER_KIND_DOCUMENT_STATE");
-const input = (name) => layoutConstant(`REMOTE_RASTER_INPUT_${name}`);
+const KIND_INPUT = glintConstant("REMOTE_RASTER_KIND_INPUT");
+const KIND_DOCUMENT_STATE = glintConstant("REMOTE_RASTER_KIND_DOCUMENT_STATE");
+const input = (name) => glintConstant(`REMOTE_RASTER_INPUT_${name}`);
 const FLAG = Object.freeze({
   primary: input("FLAG_PRIMARY"),
   shift: input("FLAG_SHIFT"),
@@ -32,9 +32,9 @@ const POINTER_TYPES = ["mouse", "pen", "touch"];
 // The pointer type field of a pointer record that names no pointer type.
 const POINTER_TYPE_ABSENT = 255;
 const STATE = Object.freeze({
-  state: layoutConstant("REMOTE_RASTER_STATE_STATE"),
-  clipboard: layoutConstant("REMOTE_RASTER_STATE_CLIPBOARD"),
-  failed: layoutConstant("REMOTE_RASTER_STATE_FAILED"),
+  state: glintConstant("REMOTE_RASTER_STATE_STATE"),
+  clipboard: glintConstant("REMOTE_RASTER_STATE_CLIPBOARD"),
+  failed: glintConstant("REMOTE_RASTER_STATE_FAILED"),
 });
 
 const number = (value) => (typeof value === "number" ? value : NaN);

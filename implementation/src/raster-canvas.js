@@ -10,26 +10,27 @@
 import {
   CANVAS_RECORD_VERSION,
   createRecordedCanvas,
+  paintEnumName,
+  paintEnumValue,
   recordedListSource,
   releaseRecordedList,
-} from "sandom/src/dom/canvas-2d-recorded.js";
-import { SAMPLE_TYPES } from "sandom/src/image-data.js";
-import { colorRuntime } from "sandom/src/wasm/color-runtime.js";
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+  SAMPLE_TYPES,
+} from "sandom/paint";
+import { glintConstant } from "./glint-constants.js";
 
 // The data kinds of a Canvas data message.
 export const DATA = Object.freeze({
-  fontFile: layoutConstant("REMOTE_RASTER_CANVAS_FONT_FILE"),
-  image: layoutConstant("REMOTE_RASTER_CANVAS_IMAGE"),
-  list: layoutConstant("REMOTE_RASTER_CANVAS_LIST"),
-  drawing: layoutConstant("REMOTE_RASTER_CANVAS_DRAWING"),
+  fontFile: glintConstant("REMOTE_RASTER_CANVAS_FONT_FILE"),
+  image: glintConstant("REMOTE_RASTER_CANVAS_IMAGE"),
+  list: glintConstant("REMOTE_RASTER_CANVAS_LIST"),
+  drawing: glintConstant("REMOTE_RASTER_CANVAS_DRAWING"),
 });
-const WIRE_RECORD_VERSION = layoutConstant("REMOTE_RASTER_CANVAS_RECORD_VERSION");
-const IMAGE_HEADER = layoutConstant("REMOTE_RASTER_CANVAS_IMAGE_HEADER");
-const LIST_HEADER = layoutConstant("REMOTE_RASTER_CANVAS_LIST_HEADER");
-const SOURCE_ROW = layoutConstant("REMOTE_RASTER_CANVAS_SOURCE_ROW");
-const FONT_ROW = layoutConstant("REMOTE_RASTER_CANVAS_FONT_ROW");
-const PIXEL_BLOCK_HEADER = layoutConstant("REMOTE_RASTER_CANVAS_PIXEL_BLOCK_HEADER");
+const WIRE_RECORD_VERSION = glintConstant("REMOTE_RASTER_CANVAS_RECORD_VERSION");
+const IMAGE_HEADER = glintConstant("REMOTE_RASTER_CANVAS_IMAGE_HEADER");
+const LIST_HEADER = glintConstant("REMOTE_RASTER_CANVAS_LIST_HEADER");
+const SOURCE_ROW = glintConstant("REMOTE_RASTER_CANVAS_SOURCE_ROW");
+const FONT_ROW = glintConstant("REMOTE_RASTER_CANVAS_FONT_ROW");
+const PIXEL_BLOCK_HEADER = glintConstant("REMOTE_RASTER_CANVAS_PIXEL_BLOCK_HEADER");
 // The spans of a list, in span order.
 const SPANS = ["bytes", "geometry", "clips", "masks", "maskGeometry", "paints"];
 const FORMATS = ["rgba8unorm", "rgba16float"];
@@ -128,7 +129,6 @@ export function createCanvasData(identify) {
 // The payload of an image (data kind 1): a renderer image entry
 // { width, height, descriptor }.
 function imagePayload({ descriptor }) {
-  const { enums } = colorRuntime().abi;
   const encoding = descriptor.colorEncoding;
   const pixels = new Uint8Array(descriptor.pixels.buffer, descriptor.pixels.byteOffset, descriptor.pixels.byteLength);
   const payload = new Uint8Array(IMAGE_HEADER + pixels.byteLength);
@@ -136,8 +136,8 @@ function imagePayload({ descriptor }) {
   view.setUint32(0, descriptor.width, true);
   view.setUint32(4, descriptor.height, true);
   view.setUint32(8, descriptor.rowStride, true);
-  payload.set([enums.layout[descriptor.channelLayout], enums.sample[descriptor.sampleType], descriptor.bitsPerSample,
-    enums.alpha[descriptor.alphaMode], enums.transfer[encoding.transferFunction], enums.primaries[encoding.primaries]], 12);
+  payload.set([paintEnumValue("layout", descriptor.channelLayout), paintEnumValue("sample", descriptor.sampleType), descriptor.bitsPerSample,
+    paintEnumValue("alpha", descriptor.alphaMode), paintEnumValue("transfer", encoding.transferFunction), paintEnumValue("primaries", encoding.primaries)], 12);
   view.setFloat64(18, encoding.transferFunction === "gamma" ? encoding.transferFunctionParameters : NaN, true);
   view.setFloat64(26, encoding.referenceWhiteLuminance, true);
   payload[34] = descriptor.sampleType === "float16" && descriptor.canvasToneMapping === "standard" ? 1 : 0;
@@ -309,12 +309,8 @@ export function createCanvasHoldings(drawDrawing) {
   });
 }
 
-// The name of `value` in the color runtime enumeration `name`.
-function enumName(name, value) {
-  const entry = Object.entries(colorRuntime().abi.enums[name]).find(([, number]) => number === value);
-  if (entry === undefined) throw new RangeError(`A Canvas data image names ${name} ${value}, which the color runtime does not define`);
-  return entry[0];
-}
+// The name of `value` in the enumeration `name` of an image descriptor.
+const enumName = paintEnumName;
 
 // The renderer image entry of an image payload (data kind 1).
 function readImage(payload) {

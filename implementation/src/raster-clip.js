@@ -26,7 +26,7 @@
 // messages into the core's clip writer, gives the server the writer's
 // Hello and Acknowledges, gives the core the surface's presented geometry,
 // in which it finds the hotspots, and copies the clip out.
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { glintConstant } from "./glint-constants.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 import { createRemoteRasterServer } from "./raster-stream-server.js";
 
@@ -35,10 +35,10 @@ import { createRemoteRasterServer } from "./raster-stream-server.js";
 // recorder when Sandom plans an SVG image (src/raster-stream-server.js).
 export { recordDocumentDrawing } from "./raster-stream-server.js";
 
-const CODEC_NONE = layoutConstant("REMOTE_RASTER_CODEC_NONE");
+const CODEC_NONE = glintConstant("REMOTE_RASTER_CODEC_NONE");
 const CODEC_NAMES = new Map([["ZSTD", "zstd"], ["DEFLATE_RAW", "deflate-raw"]]
-  .map(([constant, name]) => [layoutConstant(`REMOTE_RASTER_CODEC_${constant}`), name]));
-const FRAME_KINDS = new Set([layoutConstant("REMOTE_RASTER_KIND_KEYFRAME"), layoutConstant("REMOTE_RASTER_KIND_DELTA")]);
+  .map(([constant, name]) => [glintConstant(`REMOTE_RASTER_CODEC_${constant}`), name]));
+const FRAME_KINDS = new Set([glintConstant("REMOTE_RASTER_KIND_KEYFRAME"), glintConstant("REMOTE_RASTER_KIND_DELTA")]);
 
 // A recorder of the frames of one render surface. `core` is the renderer
 // core of the recorded document. `codec` is the one codec bit that the
@@ -111,7 +111,7 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
     }
   };
   const checkSurface = (surface, method) => {
-    if (typeof surface?.root?._coreHandle !== "bigint") {
+    if (typeof surface?.paintHandles !== "function") {
       throw new TypeError(`A Glint clip recorder's ${method} takes the render surface of the recorded document`);
     }
   };
@@ -139,8 +139,8 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
   const recordFrame = (timeMicroseconds, surface) => {
     connect();
     receiveSent();
-    const length = check(exports.remote_raster_clip_frame(clip, timeMicroseconds, surface.root._coreHandle,
-      surface.presentedFrame?.geometryHandle ?? 0n), `frame at ${timeMicroseconds} µs`);
+    const handles = surface.paintHandles();
+    const length = check(exports.remote_raster_clip_frame(clip, timeMicroseconds, handles.root, handles.geometry), `frame at ${timeMicroseconds} µs`);
     if (length === 0) return false;
     lastTime = timeMicroseconds;
     lastSurface = surface;
@@ -272,8 +272,8 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
         let end = duration ?? -1;
         if (receiveSent()) {
           const time = Math.max(end, lastTime + 1);
-          const length = exports.remote_raster_clip_frame(clip, time, lastSurface.root._coreHandle,
-            lastSurface.presentedFrame?.geometryHandle ?? 0n);
+          const handles = lastSurface.paintHandles();
+          const length = exports.remote_raster_clip_frame(clip, time, handles.root, handles.geometry);
           if (length < 0) return length;
           lastTime = time;
           end = time;
@@ -299,7 +299,8 @@ export function createRemoteRasterClipRecorder({ core, codec = CODEC_NONE, keyfr
       connect();
       return close("still", () => {
         receiveSent();
-        return exports.remote_raster_clip_still(clip, surface.root._coreHandle, surface.presentedFrame?.geometryHandle ?? 0n);
+        const handles = surface.paintHandles();
+        return exports.remote_raster_clip_still(clip, handles.root, handles.geometry);
       });
     },
   });
@@ -421,18 +422,18 @@ export function openRemoteRasterClip(core, bytes) {
   });
 }
 
-const KIND_HELLO = layoutConstant("REMOTE_RASTER_KIND_HELLO");
-const KIND_CONFIGURATION = layoutConstant("REMOTE_RASTER_KIND_CONFIGURATION");
-const KIND_IMAGE = layoutConstant("REMOTE_RASTER_KIND_IMAGE");
-const KIND_IMAGE_RELEASE = layoutConstant("REMOTE_RASTER_KIND_IMAGE_RELEASE");
-const KIND_VARIATION = layoutConstant("REMOTE_RASTER_KIND_VARIATION");
+const KIND_HELLO = glintConstant("REMOTE_RASTER_KIND_HELLO");
+const KIND_CONFIGURATION = glintConstant("REMOTE_RASTER_KIND_CONFIGURATION");
+const KIND_IMAGE = glintConstant("REMOTE_RASTER_KIND_IMAGE");
+const KIND_IMAGE_RELEASE = glintConstant("REMOTE_RASTER_KIND_IMAGE_RELEASE");
+const KIND_VARIATION = glintConstant("REMOTE_RASTER_KIND_VARIATION");
 // The streams of a frame (docs/streams.md).
 const FRAME_STREAMS = 6;
 
 // The digest of each frame of the clip `bytes` of codec none: resolves to
 // [{ time, digest }] in clip order, `digest` a hex SHA-256. `engine` is the
-// renderer core with the Glint parts of a client runtime
-// (runtime.assetIdentities.engine). A frame's digest covers the frame's six
+// renderer core with the Glint parts of a client renderer
+// (renderer.engine). A frame's digest covers the frame's six
 // streams after a client applied it, and every resource message of the
 // clip before it, in order. Two frames with one digest draw the same pixels
 // on one client, so a comparison of two recordings need not draw them.

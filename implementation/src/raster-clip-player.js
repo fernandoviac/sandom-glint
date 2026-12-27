@@ -22,20 +22,19 @@
 // into a client endpoint, starts a new client at each Hello (a seek), and
 // asks the display for its next frame while the clip plays. It runs no
 // timer: each display frame callback draws the frame that is due.
-import { DomCore } from "sandom/src/dom-wasm/core.js";
-import { createSceneRendererRuntime } from "sandom/src/scene-renderer.js";
-import { layoutConstant } from "sandom/src/wasm/layout-table.js";
+import { createPaintRenderer } from "sandom/paint";
+import { glintConstant } from "./glint-constants.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 import { createDrawingRenderer } from "./raster-drawing.js";
 import { connectRemoteRaster } from "./raster-stream-client.js";
 import { clipSegments } from "./raster-clip.js";
 
-const HELLO = layoutConstant("REMOTE_RASTER_KIND_HELLO");
-const FRAME_KINDS = new Set([layoutConstant("REMOTE_RASTER_KIND_KEYFRAME"), layoutConstant("REMOTE_RASTER_KIND_DELTA")]);
+const HELLO = glintConstant("REMOTE_RASTER_KIND_HELLO");
+const FRAME_KINDS = new Set([glintConstant("REMOTE_RASTER_KIND_KEYFRAME"), glintConstant("REMOTE_RASTER_KIND_DELTA")]);
 // The segment-end modes of the core (sandom-glint docs/clips.md, "Segment
 // ends"), by name.
 const SEGMENT_END_MODES = new Map(["stop", "loop", "continue"].map((name) =>
-  [name, layoutConstant(`REMOTE_RASTER_CLIP_SEGMENT_END_${name.toUpperCase()}`)]));
+  [name, glintConstant(`REMOTE_RASTER_CLIP_SEGMENT_END_${name.toUpperCase()}`)]));
 
 // Opens the clip `bytes` and draws its first frame. `onFrame(result,
 // { time, sequence, configuration })` receives each drawn frame: the
@@ -52,20 +51,20 @@ const SEGMENT_END_MODES = new Map(["stop", "loop", "continue"].map((name) =>
 // viewport (CSS px, { x, y, width, height }), draws only that part of each
 // frame, on a target of its device pixels: a frame larger than the GPU's
 // largest texture draws in tiles, one player for each. `graphicsDevice` is the GPU device of
-// the player's runtime (null for Sandom's default). `runtime` is a
-// renderer runtime (createSceneRendererRuntime) that plays clip after
+// the player's renderer (null for Sandom's default). `renderer` is a
+// paint renderer (Sandom's createPaintRenderer) that plays clip after
 // clip: its compiled shaders and pipelines serve each clip, and the player
 // leaves it open at close. Each connection's client releases the fonts,
 // images and color glyph slots it installed when the connection closes
-// (at close, and at each seek), so the runtime returns to the same
-// resourceCounts() after each clip. Without it, the player makes a runtime
+// (at close, and at each seek), so the renderer returns to the same
+// resourceCounts() after each clip. Without it, the player makes a renderer
 // of its own and releases it at close.
 export async function openGlintClip(bytes, {
   onFrame,
   onFailure = (error) => globalThis.reportError(error),
   segmentEnd = "stop",
   graphicsDevice = null,
-  runtime = null,
+  renderer = null,
   readback = "none",
   tile = null,
   now = () => performance.now(),
@@ -77,19 +76,19 @@ export async function openGlintClip(bytes, {
   if (segmentEndMode === undefined) {
     throw new TypeError(`openGlintClip takes a segmentEnd of "stop", "loop" or "continue", not ${JSON.stringify(segmentEnd)}`);
   }
-  const ownsRuntime = runtime === null;
-  if (!ownsRuntime && graphicsDevice !== null) {
-    throw new TypeError("openGlintClip takes a runtime or a graphicsDevice; the runtime has its own device");
+  const ownsRenderer = renderer === null;
+  if (!ownsRenderer && graphicsDevice !== null) {
+    throw new TypeError("openGlintClip takes a renderer or a graphicsDevice; the renderer has its own device");
   }
-  runtime ??= await createSceneRendererRuntime({ core: new DomCore(), graphicsDevice });
+  renderer ??= await createPaintRenderer({ graphicsDevice });
   // The document drawings of every connection of the clip: a seek draws a
   // drawing that an earlier connection drew without drawing it again.
   const drawings = createDrawingRenderer({ graphicsDevice });
   const release = async () => {
     await drawings.close();
-    if (ownsRuntime) await runtime.releaseRenderContexts();
+    if (ownsRenderer) await renderer.release();
   };
-  const engine = runtime.assetIdentities.engine;
+  const engine = renderer.engine;
   const { exports } = engine;
   const clip = exports.remote_raster_clip_reader_create();
   const check = (value, operation) => {
@@ -154,7 +153,7 @@ export async function openGlintClip(bytes, {
       close() {},
     };
     entry.client = connectRemoteRaster(socket, {
-      runtime,
+      renderer,
       readback,
       tile,
       codecs: codec,
@@ -216,7 +215,7 @@ export async function openGlintClip(bytes, {
 
   pump();
   return Object.freeze({
-    runtime,
+    renderer,
     duration,
     // The presentation time of each keyframe point, in microseconds.
     pointTimes,
@@ -291,7 +290,7 @@ export async function openGlintClip(bytes, {
       await client.settled();
       if (failure !== null) throw failure;
     },
-    // Releases the reader, the client, and a runtime that the player made.
+    // Releases the reader, the client, and a renderer that the player made.
     async close() {
       if (closed) return;
       closed = true;

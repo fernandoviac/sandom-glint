@@ -4,23 +4,17 @@
 //   import "@sandom/glint/install-core";
 //   import { createSandomDOM } from "sandom/dom";
 //
-// Sandom's loader (Sandom's src/wasm/renderer-core-binary.js) compiles the
-// renderer core once for a realm, when its module evaluates. It compiles
-// the bytes that the realm seeds before then, else the file that its core
-// specifier names. An import map does not reach the modules of an npm
-// package, so this module seeds the bytes of the Glint core and of Sandom's
-// URL parser. Import it before any module of sandom. A page, and a program
-// that loads Sandom through an import map, map Sandom's core specifier to
-// the Glint core or to the player core instead.
+// Sandom compiles its renderer core once in a process, when the first
+// module that needs it loads (Sandom's entry `sandom/renderer-core`). An
+// import map does not reach the modules of an npm package, so this module
+// gives Sandom the bytes of the Glint core. Import it before any module of
+// sandom. A page, and a program that loads Sandom through an import map,
+// map Sandom's core specifier to the Glint core or to the player core
+// instead.
 import { readFileSync } from "node:fs";
+import { useRendererCore } from "sandom/renderer-core";
 
-globalThis[Symbol.for("sandom.rendererCoreBytes")] = readFileSync(new URL("../core/build/glint-core.wasm", import.meta.url));
-globalThis[Symbol.for("sandom.urlParserBytes")] = readFileSync(
-  new URL("../vendor/ada-url.wasm", import.meta.resolve("sandom/src/package-assets.js")),
-);
-
-// The loader ignores the seed when a module of sandom loaded it first.
-const { getRendererCoreModule } = await import("sandom/src/wasm/renderer-core-binary.js");
-if (!WebAssembly.Module.exports(getRendererCoreModule()).some(({ name }) => name === "remote_raster_clip_open")) {
-  throw new Error("Sandom compiled a renderer core without the Glint parts before @sandom/glint/install-core ran: import it before any module of sandom");
+const module = await useRendererCore(readFileSync(new URL("../core/build/glint-core.wasm", import.meta.url)));
+if (!WebAssembly.Module.exports(module).some(({ name }) => name === "remote_raster_clip_open")) {
+  throw new Error("core/build/glint-core.wasm has no export remote_raster_clip_open: build the Glint core again (deno task core)");
 }
