@@ -47,7 +47,9 @@ import { createPaintRenderer, paintEnumName, readSvgPathDefinition, SAMPLE_TYPES
 import { glintConstant } from "./glint-constants.js";
 import { createCanvasHoldings } from "./raster-canvas.js";
 import { createDrawingRenderer } from "./raster-drawing.js";
-import { remoteRasterError } from "./raster-stream-error.js";
+import { createPlanImages } from "./raster-plan-images.js";
+import { decodeCarriedImageFile, SAMPLE_IMAGE_FILE } from "./raster-image-file.js";
+import { RemoteRasterError, remoteRasterError } from "./raster-stream-error.js";
 import { FOLDER_STATUS, answerFolderRequest, folderShareName } from "./glint-folder.js";
 import { readDocumentStateRecord, writeInputRecord } from "./raster-records.js";
 
@@ -175,8 +177,10 @@ export async function connectRemoteRaster(socket, {
   // sees its paths unchanged and keeps what it drew of them.
   const pathMessages = new Map();
   let retiredPaths = null;
+  // The images of this client on the renderer, which can have other clients.
+  const rendererImages = createPlanImages(renderer);
   // The plan images of the connection (Image and Canvas messages), by
-  // engine index: close releases each.
+  // engine index.
   const planImages = new Set();
   // The message of each plan image of an Image message, by engine index;
   // after restart(), the plan images of the connection before, which a new
@@ -235,6 +239,17 @@ export async function connectRemoteRaster(socket, {
     };
   }
 
+  // An image whose file the message carries: its decoded pixels.
+  async function readImageFile() {
+    const width = field(8);
+    const height = field(9);
+    const contentsOpaque = field(2) === 1;
+    const refuse = (byte, value, cause) => Object.assign(
+      new RemoteRasterError("image", glintConstant("REMOTE_RASTER_ERROR_IMAGE_ENCODING"), 6 + byte, value), { cause });
+    const descriptor = await decodeCarriedImageFile(payload().slice(), width, height, refuse);
+    return { width, height, naturalWidth: width, naturalHeight: height, descriptor, contentsOpaque };
+  }
+
   function readImage() {
     const sampleType = enumName("sample", field(12));
     const bytes = payload().slice();
@@ -275,10 +290,13 @@ export async function connectRemoteRaster(socket, {
 
   async function drawFrame() {
     // The renderer decodes the frame when its turn comes: the frames of the
-    // renderer's other clients share its engine's glyph buffer.
+    // renderer's other clients share its engine's glyph buffer and its images.
     const frame = {
       configuration,
-      decode: () => check(exports.remote_raster_frame_decode(state), "frame decode"),
+      decode() {
+        rendererImages.show();
+        check(exports.remote_raster_frame_decode(state), "frame decode");
+      },
       get commandRevision() {
         return exports.remote_raster_command_revision(state);
       },
@@ -299,7 +317,7 @@ export async function connectRemoteRaster(socket, {
     retiredPaths = null;
     if (retiredImages !== null) {
       for (const imageIndex of retiredImages) {
-        renderer.setImage(imageIndex, null);
+        rendererImages.set(imageIndex, null);
         imageMessages.delete(imageIndex);
       }
       retiredImages = null;
@@ -373,14 +391,15 @@ export async function connectRemoteRaster(socket, {
       planImages.add(imageIndex);
       if (kept) return null;
       await decompress("image");
+      const image = field(12) === SAMPLE_IMAGE_FILE ? await readImageFile() : readImage();
       canvases.release(imageIndex);
-      renderer.setImage(imageIndex, readImage());
+      rendererImages.set(imageIndex, image);
       imageMessages.set(imageIndex, bytes);
       return null;
     }
     if (kind === KIND.IMAGE_RELEASE) {
       const imageIndex = exports.remote_raster_resource_index(state);
-      renderer.setImage(imageIndex, null);
+      rendererImages.set(imageIndex, null);
       canvases.release(imageIndex);
       planImages.delete(imageIndex);
       retiredImages?.delete(imageIndex);
@@ -402,7 +421,7 @@ export async function connectRemoteRaster(socket, {
       const { entry, adopted } = canvases.canvas(imageIndex, receivedIdentity(), retiredImages?.has(imageIndex) === true);
       retiredImages?.delete(imageIndex);
       imageMessages.delete(imageIndex);
-      if (!adopted) renderer.setImage(imageIndex, entry);
+      if (!adopted) rendererImages.set(imageIndex, entry);
       planImages.add(imageIndex);
       return null;
     }
@@ -646,7 +665,7 @@ export async function connectRemoteRaster(socket, {
       input?.close();
       // A message in progress finishes first; later messages skip.
       work = work.then(() => {
-        for (const imageIndex of [...planImages, ...(retiredImages ?? [])]) renderer.setImage(imageIndex, null);
+        rendererImages.close();
         planImages.clear();
         retiredImages = null;
         imageMessages.clear();

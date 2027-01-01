@@ -1,6 +1,6 @@
 # Glint resources
 
-**Status:** NORMATIVE for format version 16. This document is part of
+**Status:** NORMATIVE for format version 17. This document is part of
 [the Glint stream format specification](specification.md). It defines the
 identity of each resource, the bytes of the resource messages and the
 work that a client does to install each resource.
@@ -391,7 +391,7 @@ error 3:
 
 ### Program operations
 
-The operation encoding of this section is part of format 16.
+The operation encoding of this section is part of format 17.
 
 Each operation starts with a u32 header: bits 0 to 7 the code, bits 8 to
 31 the byte length of the operation with the header. The program space P
@@ -477,8 +477,9 @@ stops of every gradient of stream 0.
 
 ## Image (4)
 
-An Image message installs the decoded pixels of one image at its image
-index, and replaces an earlier image at that index. The image index is in
+An Image message installs one image at its image index: its decoded
+pixels, or its image file, which the client decodes ("Image files"). It
+replaces an earlier image at that index. The image index is in
 the index space of the entry kind: the entry kind is the image kind of
 "Identities". Another entry kind, or an index outside the space of the
 entry kind, is error 23.
@@ -494,7 +495,7 @@ Entry kind 0 (a decoded image), 41 bytes before the compressed part:
 | 10 | 4 | u32 | height | Pixels. |
 | 14 | 4 | u32 | row stride | Bytes from the start of a row to the start of the next row. |
 | 18 | 1 | u8 | channel layout | 0 gray, 1 gray-alpha, 2 rgb, 3 rgba. |
-| 19 | 1 | u8 | sample type | 0 uint8, 1 uint16, 2 float16, 3 float32. |
+| 19 | 1 | u8 | sample type | 0 uint8, 1 uint16, 2 float16, 3 float32, 4 image file. |
 | 20 | 1 | u8 | bits per sample | 1 to 8 (uint8), 1 to 16 (uint16, float16), 1 to 32 (float32). |
 | 21 | 1 | u8 | alpha mode | 0 opaque, 1 straight, 2 premultiplied. |
 | 22 | 1 | u8 | transfer function | 0 srgb, 1 linear, 2 gamma, 3 pq, 4 hlg, 5 rec2020, 6 prophoto-rgb. |
@@ -502,7 +503,7 @@ Entry kind 0 (a decoded image), 41 bytes before the compressed part:
 | 24 | 8 | f64 | gamma | The exponent of transfer function 2; else NaN. |
 | 32 | 8 | f64 | reference white luminance | cd/m². |
 | 40 | 1 | u8 | canvas tone mapping | 1: standard tone mapping (a float16 image); else 0. |
-| 41 | — | bytes | compressed part | The pixel bytes. |
+| 41 | — | bytes | compressed part | The pixel bytes, or the image file. |
 
 Entry kind 1 (a color glyph bitmap, image index 0 to 16383) inserts a
 20-byte glyph box after byte 5; the fields from width on move 20 bytes
@@ -530,6 +531,50 @@ little-endian. The row stride is at least `width × channels × sample
 bytes` and a multiple of the sample bytes. The payload is exactly `row
 stride × height` bytes; a client rejects another length with error 3.
 
+### Image files
+
+An image with sample type 4 is an image file. The compressed part holds
+the bytes of the file as the document loaded them. The width and the
+height are those of the decoded image. The writer sets the row stride, the
+channel layout and each field after the sample type to 0, and the client
+does not read them. Only an image of entry kind 0 is an image file.
+
+The file is a JPEG, a PNG or a WebP file with one image. Its first bytes
+give the file format:
+
+| File format | First bytes |
+| --- | --- |
+| JPEG | `FF D8 FF` |
+| PNG | `89 50 4E 47 0D 0A 1A 0A` |
+| WebP | `52 49 46 46`, four bytes of length, then `57 45 42 50` |
+
+A writer sends an image as its file when the image came from a file of
+these formats and the file holds all of its pixels. It sends each other
+image as pixels: a bitmap color glyph, a color picker plane, and an image
+of another file format. A photo is then as large as its file. A codec of
+the connection cannot make the pixels of a photo small.
+
+The client makes these pixels from the file:
+
+1. Decode the file. A grayscale JPEG image becomes gray in the three
+   colors. A JPEG image is opaque.
+2. A JPEG file: convert the samples from its ICC profile to 8-bit sRGB,
+   if the file has a profile that is not sRGB. Then turn the image by its
+   Exif orientation. The width and the height of the message are those of
+   the turned image.
+3. A PNG file: the samples have the color encoding that the file declares,
+   and sRGB when it declares none.
+4. A WebP file: the samples are 8-bit sRGB.
+
+A gain map of a JPEG file has no effect. Two JPEG decoders can give
+samples that differ by a small amount. [Conformance](conformance.md) has a
+tolerance for this.
+
+A client that cannot decode the file reports error 22, with the offset of
+the sample type and the value 4. If the decoded width or height differs
+from the message, the client reports error 22 with the offset of the
+field and the decoded value.
+
 The client stores the image at its index in the space of its kind. An
 Image command of kind 1 places a kind 1 image with its glyph box (see
 "Image (3)" in [the streams](streams.md)). An Image command whose index
@@ -539,7 +584,7 @@ has no image draws nothing.
 
 | Offset | Size | Type | Field | Meaning |
 | --- | --- | --- | --- | --- |
-| 0 | 4 | u32 | image index | An image that the client holds and that the next frame does not draw, in the space of the entry kind. |
+| 0 | 4 | u32 | image index | An image that the client holds, that the next frame does not draw and that the server does not keep at the client, in the space of the entry kind. |
 | 4 | 1 | u8 | entry kind | 0 decoded image, 1 color glyph bitmap. |
 
 The body is 5 bytes. Another length is error 3. Another entry kind, or an
@@ -727,8 +772,9 @@ face and the instance.
 
 ### Image (data kind 1)
 
-The payload is a 35-byte header, then the pixel bytes. The enumerations
-are those of "Image (4)", and the pixel bytes follow its rules.
+The payload is a 35-byte header, then the pixel bytes or the image file.
+The enumerations are those of "Image (4)", and the pixel bytes and the
+image file follow its rules.
 
 | Offset | Size | Type | Field | Meaning |
 | --- | --- | --- | --- | --- |
@@ -744,12 +790,17 @@ are those of "Image (4)", and the pixel bytes follow its rules.
 | 18 | 8 | f64 | gamma | The exponent of transfer function 2; else NaN. |
 | 26 | 8 | f64 | reference white luminance | cd/m². |
 | 34 | 1 | u8 | canvas tone mapping | 1: standard tone mapping (a float16 image); else 0. |
-| 35 | — | bytes | pixels | Exactly `row stride × height` bytes. |
+| 35 | — | bytes | pixels | Exactly `row stride × height` bytes; with sample type 4, the image file, 1 byte or more. |
 
 A width or a height of 0, an enumeration value outside its table, a row
 stride below `width × channels × sample bytes` or not a multiple of the
 sample bytes, and another pixel length are error 36. The value is the
 field, or the payload length for the pixel length.
+
+With sample type 4, the client reads only the width, the height, the
+sample type and the image file. An empty file, a file that the client
+cannot decode, and a decoded size that differs from the header are error
+36, with the offset of the pixels, the sample type or the side.
 
 ### Command list (data kind 2)
 

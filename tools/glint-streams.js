@@ -1,4 +1,4 @@
-// Decodes and validates the six streams of a Glint frame of format 16
+// Decodes and validates the six streams of a Glint frame of format 17
 // (docs/streams.md). The record layouts come from the tables of
 // docs/streams.md: each table that follows a `<!-- record: NAME SIZE -->`
 // marker gives the fields of record NAME, SIZE bytes. This module holds

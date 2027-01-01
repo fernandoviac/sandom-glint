@@ -1,0 +1,519 @@
+  ;; The part of a frame that a server sends. The engine paints the whole
+  ;; content of a scroller, also the content far outside the viewport. A
+  ;; server sends only the draws near the viewport: a long list then costs
+  ;; no more than a short one, in the first frame, in the glyph entries of a
+  ;; frame and in the memory of the frames in flight.
+  ;;
+  ;; A draw stays when it can show for a scroll offset within one step
+  ;; ($GLINT_CULL_STEP) of the frame's offset. The choice reads only the
+  ;; frame, and the offset of a draw counts in whole steps: while a scroll
+  ;; stays in one step, the kept commands are equal bytes, and the frame
+  ;; changes its scroll table only.
+  ;;
+  ;; The result is in spans of this component: the engine's streams do not
+  ;; change. It has the engine commands without the dropped draws, without
+  ;; the clips and the plain groups that then hold no draw, and without node
+  ;; markers; the glyph entries of its text commands; and the resource
+  ;; requests without the rows of glyphs and paths that no kept command
+  ;; names. A client prepares each row at once, and it has only the outlines
+  ;; of the glyphs that a frame draws: the row of another glyph would stay
+  ;; empty in its atlas.
+
+  ;; The step in CSS px.
+  (global $GLINT_CULL_STEP f64 (f64.const 512))
+  ;; The spans { pointer, length, capacity } of the result and of the walk:
+  ;; commands, glyphs, requests, the stack of open pushes, the paths that
+  ;; kept commands name (one bit for each engine path index), and the glyph
+  ;; rows that kept text names (one bit for each request row).
+  (global $rrcuSpans (mut i32) (i32.const 0))
+  (global $RRCU_COMMANDS i32 (i32.const 0))
+  (global $RRCU_GLYPHS i32 (i32.const 12))
+  (global $RRCU_REQUESTS i32 (i32.const 24))
+  (global $RRCU_STACK i32 (i32.const 36))
+  (global $RRCU_PATHS i32 (i32.const 48))
+  ;; The inputs, one span for each stream number.
+  (global $RRCU_INPUTS i32 (i32.const 60))
+  (global $RRCU_ROWS i32 (i32.const 132))
+  ;; One request row: the row of the glyph in hand.
+  (global $RRCU_ROW i32 (i32.const 144))
+  (global $RRCU_SPANS_SIZE i32 (i32.const 164))
+  ;; Whether the last call dropped a draw: the result then replaces the
+  ;; streams 0, 1 and 5.
+  (global $rrcuCulled (mut i32) (i32.const 0))
+  ;; A stack row: the result length before the push, the scroll reference of
+  ;; the result there, the scroll reference of the engine there, and whether
+  ;; the pair goes when it holds no draw.
+  (global $RRCU_STACK_ROW i32 (i32.const 16))
+  (global $RRCU_PATH_BYTES i32 (i32.const 8192))
+  ;; The window, in CSS px of the viewport.
+  (global $rrcuLeft (mut f64) (f64.const 0))
+  (global $rrcuTop (mut f64) (f64.const 0))
+  (global $rrcuRight (mut f64) (f64.const 0))
+  (global $rrcuBottom (mut f64) (f64.const 0))
+  ;; The bounds of the draw in hand.
+  (global $rrcuMinX (mut f64) (f64.const 0))
+  (global $rrcuMinY (mut f64) (f64.const 0))
+  (global $rrcuMaxX (mut f64) (f64.const 0))
+  (global $rrcuMaxY (mut f64) (f64.const 0))
+
+  (func $rrcuSpan (param $offset i32) (result i32)
+    (i32.add (global.get $rrcuSpans) (local.get $offset)))
+
+  ;; $value in whole steps, down.
+  (func $rrcuStep (param $value f64) (result f64)
+    (f64.mul (f64.floor (f64.div (local.get $value) (global.get $GLINT_CULL_STEP))) (global.get $GLINT_CULL_STEP)))
+
+  ;; Adds the corner ($x, $y), through the matrix at $matrix when it is not
+  ;; 0, to the bounds.
+  (func $rrcuCorner (param $x f64) (param $y f64) (param $matrix i32)
+    (local $mappedX f64) (local $mappedY f64)
+    (local.set $mappedX (local.get $x))
+    (local.set $mappedY (local.get $y))
+    (if (local.get $matrix)
+      (then
+        (local.set $mappedX (f64.add (f64.add
+          (f64.mul (f64.promote_f32 (f32.load (local.get $matrix))) (local.get $x))
+          (f64.mul (f64.promote_f32 (f32.load offset=8 (local.get $matrix))) (local.get $y)))
+          (f64.promote_f32 (f32.load offset=16 (local.get $matrix)))))
+        (local.set $mappedY (f64.add (f64.add
+          (f64.mul (f64.promote_f32 (f32.load offset=4 (local.get $matrix))) (local.get $x))
+          (f64.mul (f64.promote_f32 (f32.load offset=12 (local.get $matrix))) (local.get $y)))
+          (f64.promote_f32 (f32.load offset=20 (local.get $matrix)))))))
+    (global.set $rrcuMinX (f64.min (global.get $rrcuMinX) (local.get $mappedX)))
+    (global.set $rrcuMinY (f64.min (global.get $rrcuMinY) (local.get $mappedY)))
+    (global.set $rrcuMaxX (f64.max (global.get $rrcuMaxX) (local.get $mappedX)))
+    (global.set $rrcuMaxY (f64.max (global.get $rrcuMaxY) (local.get $mappedY))))
+
+  (func $rrcuBox (param $left f64) (param $top f64) (param $right f64) (param $bottom f64) (param $matrix i32)
+    (call $rrcuCorner (local.get $left) (local.get $top) (local.get $matrix))
+    (call $rrcuCorner (local.get $right) (local.get $top) (local.get $matrix))
+    (call $rrcuCorner (local.get $left) (local.get $bottom) (local.get $matrix))
+    (call $rrcuCorner (local.get $right) (local.get $bottom) (local.get $matrix)))
+
+  ;; Whether the draw at $command ($opcode) misses the window under the
+  ;; scroll offset ($shiftX, $shiftY), which is in whole steps. The bounds
+  ;; are wider than the ink: text reaches two font sizes past its line and
+  ;; its outer pens, a blur three deviations, a bitmap glyph three of its
+  ;; sides, and each draw 4 px. A bound that is not a number keeps the draw.
+  (func $rrcuOutside (param $command i32) (param $opcode i32) (param $glyphs i32) (param $shiftX f64) (param $shiftY f64) (result i32)
+    (local $flags i32) (local $matrix i32) (local $extension i32) (local $count i32) (local $glyph i32)
+    (local $x f64) (local $y f64) (local $width f64) (local $height f64) (local $reach f64) (local $scale f64)
+    (local $first f64) (local $last f64) (local $reachX f64) (local $reachY f64)
+    (global.set $rrcuMinX (f64.const inf))
+    (global.set $rrcuMinY (f64.const inf))
+    (global.set $rrcuMaxX (f64.const -inf))
+    (global.set $rrcuMaxY (f64.const -inf))
+    (local.set $flags (i32.load8_u offset=1 (local.get $command)))
+    (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_TEXT))
+      (then
+        (local.set $extension (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_SIZE)))
+        (if (i32.and (local.get $flags) (global.get $renderer_engine_CMD_TEXT_FLAG_TRANSFORM))
+          (then
+            (local.set $matrix (local.get $extension))
+            (local.set $extension (i32.add (local.get $extension) (i32.const 24)))))
+        (local.set $x (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_X)))))
+        (local.set $y (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_Y)))))
+        (local.set $height (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_LH)))))
+        (local.set $reach (f64.promote_f32 (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FSIZE)))))
+        (local.set $scale (f64.div (local.get $reach) (f64.max (f64.const 1) (f64.convert_i32_u
+          (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_UPEM)))))))
+        (local.set $reach (f64.add (f64.mul (local.get $reach) (f64.const 2)) (f64.const 4)))
+        (local.set $count (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GCOUNT))))
+        (if (local.get $count)
+          (then
+            (local.set $glyph (i32.add (i32.add (local.get $glyphs) (global.get $renderer_engine_GLYPH_OFFSET_X_OFFSET))
+              (i32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GOFF)))))
+            (local.set $first (f64.promote_f32 (f32.load align=1 (local.get $glyph))))
+            (local.set $last (f64.promote_f32 (f32.load align=1 (i32.add (local.get $glyph)
+              (i32.mul (i32.sub (local.get $count) (i32.const 1)) (global.get $renderer_engine_GLYPH_ENTRY_SIZE))))))))
+        (local.set $reachX (local.get $reach))
+        (local.set $reachY (local.get $reach))
+        ;; A text shadow pass: the color, then the offset.
+        (if (i32.and (local.get $flags) (global.get $renderer_engine_CMD_TEXT_FLAG_TEXT_SHADOW))
+          (then
+            (local.set $reachX (f64.add (local.get $reachX) (f64.abs (f64.promote_f32 (f32.load offset=16 (local.get $extension))))))
+            (local.set $reachY (f64.add (local.get $reachY) (f64.abs (f64.promote_f32 (f32.load offset=20 (local.get $extension))))))))
+        (call $rrcuBox
+          (f64.sub (f64.add (local.get $x) (f64.mul (f64.min (local.get $first) (local.get $last)) (local.get $scale))) (local.get $reachX))
+          (f64.sub (local.get $y) (local.get $reachY))
+          (f64.add (f64.add (local.get $x) (f64.mul (f64.max (local.get $first) (local.get $last)) (local.get $scale))) (local.get $reachX))
+          (f64.add (f64.add (local.get $y) (local.get $height)) (local.get $reachY))
+          (local.get $matrix)))
+      (else
+        (local.set $matrix (call $paintAffineOffset (local.get $command) (local.get $opcode)))
+        (local.set $matrix (select (i32.add (local.get $command) (local.get $matrix)) (i32.const 0) (i32.ge_s (local.get $matrix) (i32.const 0))))
+        (call $paintCommandRectangle (local.get $command) (local.get $opcode))
+        (local.set $height) (local.set $width) (local.set $y) (local.set $x)
+        (local.set $reach (f64.const 4))
+        (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_BOX_SHADOW))
+          (then
+            (local.set $reach (f64.add (local.get $reach) (f64.mul (f64.const 3) (f64.abs (f64.promote_f32
+              (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_BOX_SHADOW_OFFSET_BLUR_SIGMA))))))))
+            ;; The border-box extension follows the transform.
+            (if (i32.and (local.get $flags) (i32.const 5))
+              (then
+                (local.set $extension (i32.add (local.get $command)
+                  (select (global.get $renderer_engine_CMD_BOX_SHADOW_SIZE_XFORM) (global.get $renderer_engine_CMD_BOX_SHADOW_SIZE) (local.get $matrix))))
+                (call $rrcuBox
+                  (f64.promote_f32 (f32.load (local.get $extension)))
+                  (f64.promote_f32 (f32.load offset=4 (local.get $extension)))
+                  (f64.add (f64.promote_f32 (f32.load (local.get $extension))) (f64.promote_f32 (f32.load offset=8 (local.get $extension))))
+                  (f64.add (f64.promote_f32 (f32.load offset=4 (local.get $extension))) (f64.promote_f32 (f32.load offset=12 (local.get $extension))))
+                  (local.get $matrix))))))
+        (if (i32.and (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_IMAGE))
+              (i32.ne (i32.and (local.get $flags) (global.get $renderer_engine_CMD_IMAGE_FLAG_GLYPH_BITMAP)) (i32.const 0)))
+          (then (local.set $reach (f64.add (local.get $reach) (f64.mul (f64.const 3)
+            (f64.max (f64.abs (local.get $width)) (f64.abs (local.get $height))))))))
+        (call $rrcuBox (f64.sub (local.get $x) (local.get $reach)) (f64.sub (local.get $y) (local.get $reach))
+          (f64.add (f64.add (local.get $x) (local.get $width)) (local.get $reach))
+          (f64.add (f64.add (local.get $y) (local.get $height)) (local.get $reach)) (local.get $matrix))))
+    (i32.or
+      (i32.or (f64.lt (f64.add (global.get $rrcuMaxX) (local.get $shiftX)) (global.get $rrcuLeft))
+        (f64.gt (f64.add (global.get $rrcuMinX) (local.get $shiftX)) (global.get $rrcuRight)))
+      (i32.or (f64.lt (f64.add (global.get $rrcuMaxY) (local.get $shiftY)) (global.get $rrcuTop))
+        (f64.gt (f64.add (global.get $rrcuMinY) (local.get $shiftY)) (global.get $rrcuBottom)))))
+
+  (func $rrcuMarkPath (param $path i32)
+    (local $at i32)
+    (if (i32.ge_u (i32.shr_u (local.get $path) (i32.const 3)) (global.get $RRCU_PATH_BYTES)) (then (return)))
+    (local.set $at (i32.add (i32.load (call $rrcuSpan (global.get $RRCU_PATHS))) (i32.shr_u (local.get $path) (i32.const 3))))
+    (i32.store8 (local.get $at) (i32.or (i32.load8_u (local.get $at)) (i32.shl (i32.const 1) (i32.and (local.get $path) (i32.const 7))))))
+
+  ;; Marks the path of each of the $count clip entries at $entry that masks
+  ;; with a path.
+  (func $rrcuMarkClipPaths (param $entry i32) (param $count i32)
+    (block $done (loop $entries
+      (br_if $done (i32.eqz (local.get $count)))
+      (if (i32.and (i32.load8_u (local.get $entry)) (global.get $renderer_engine_CLIP_ENTRY_FLAG_PATH_MASK))
+        (then (call $rrcuMarkPath (i32.load offset=20 align=1 (local.get $entry)))))
+      (local.set $entry (i32.add (local.get $entry) (global.get $renderer_engine_CLIP_ENTRY_SIZE)))
+      (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+      (br $entries))))
+
+  ;; Marks the request row of each of the $count glyph entries at $glyphs
+  ;; of the text $command. The $rowCount rows at $rows are in the order of
+  ;; $glyphRequestLess.
+  (func $rrcuMarkGlyphs (param $command i32) (param $glyphs i32) (param $count i32) (param $rows i32) (param $rowCount i32)
+    (local $row i32) (local $glyph i32) (local $low i32) (local $high i32) (local $middle i32) (local $at i32)
+    (local.set $row (call $rrcuSpan (global.get $RRCU_ROW)))
+    (memory.fill (local.get $row) (i32.const 0) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE))
+    (i32.store16 (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_FONT))
+      (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FONT))))
+    (i32.store16 (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_WEIGHT))
+      (call $renderer_engine_textCommandWeight (local.get $command)))
+    (f32.store (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_OPTICAL_SIZE))
+      (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_OPSZ))))
+    (f32.store (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_FONT_SIZE))
+      (f32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_FSIZE))))
+    (i32.store16 (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_VARIATIONS))
+      (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_VARIATIONS))))
+    (block $done (loop $entries
+      (br_if $done (i32.eqz (local.get $count)))
+      (local.set $glyph (i32.load16_u (i32.add (local.get $glyphs) (global.get $renderer_engine_GLYPH_OFFSET_ID))))
+      (local.set $glyphs (i32.add (local.get $glyphs) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+      (local.set $count (i32.sub (local.get $count) (i32.const 1)))
+      (br_if $entries (i32.eq (local.get $glyph) (global.get $renderer_engine_GLYPH_ID_INVISIBLE)))
+      (i32.store16 (i32.add (local.get $row) (global.get $renderer_engine_GLYPH_REQUEST_GLYPH)) (local.get $glyph))
+      ;; The first row that is not before the row in hand.
+      (local.set $low (i32.const 0))
+      (local.set $high (local.get $rowCount))
+      (block $found (loop $search
+        (br_if $found (i32.ge_u (local.get $low) (local.get $high)))
+        (local.set $middle (i32.shr_u (i32.add (local.get $low) (local.get $high)) (i32.const 1)))
+        (if (call $renderer_engine_glyphRequestLess
+              (i32.add (local.get $rows) (i32.mul (local.get $middle) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE))) (local.get $row))
+          (then (local.set $low (i32.add (local.get $middle) (i32.const 1))))
+          (else (local.set $high (local.get $middle))))
+        (br $search)))
+      (br_if $entries (i32.ge_u (local.get $low) (local.get $rowCount)))
+      (br_if $entries (call $renderer_engine_glyphRequestLess (local.get $row)
+        (i32.add (local.get $rows) (i32.mul (local.get $low) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))))
+      (local.set $at (i32.add (i32.load (call $rrcuSpan (global.get $RRCU_ROWS))) (i32.shr_u (local.get $low) (i32.const 3))))
+      (i32.store8 (local.get $at) (i32.or (i32.load8_u (local.get $at)) (i32.shl (i32.const 1) (i32.and (local.get $low) (i32.const 7)))))
+      (br $entries))))
+
+  ;; Copies the $size bytes of $command to the result. 0 when the memory
+  ;; cannot grow.
+  (func $rrcuPut (param $command i32) (param $size i32) (result i32)
+    (call $remoteRasterPutBytes (call $rrcuSpan (global.get $RRCU_COMMANDS)) (local.get $command) (local.get $size)))
+
+  ;; Writes a set scroll of $reference to the result.
+  (func $rrcuPutScroll (param $reference i32) (result i32)
+    (local $at i32)
+    (local.set $at (call $remoteRasterAppend (call $rrcuSpan (global.get $RRCU_COMMANDS)) (global.get $renderer_engine_CMD_SET_SCROLL_SIZE)))
+    (if (i32.eqz (local.get $at)) (then (return (i32.const 0))))
+    (i64.store align=1 (local.get $at) (i64.const 0))
+    (i32.store8 (local.get $at) (global.get $renderer_engine_CMD_SET_SCROLL))
+    (i32.store16 align=1 (i32.add (local.get $at) (global.get $renderer_engine_CMD_SET_SCROLL_OFFSET_REF)) (local.get $reference))
+    (i32.const 1))
+
+  (func $rrcuInput (param $stream i32) (result i32)
+    (call $rrcuSpan (i32.add (global.get $RRCU_INPUTS) (i32.mul (local.get $stream) (i32.const 12)))))
+
+  ;; The address where the host writes the $length bytes of engine stream
+  ;; $stream before remote_raster_cull: 0 commands, 1 glyphs, 2 scroll
+  ;; table, 5 requests. 0 when the memory cannot grow.
+  (func (export "remote_raster_cull_input") (param $stream i32) (param $length i32) (result i32)
+    (local $span i32)
+    (if (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)) (then (unreachable)))
+    (if (i32.eqz (global.get $rrcuSpans))
+      (then
+        (global.set $rrcuSpans (call $tryAllocate (global.get $RRCU_SPANS_SIZE)))
+        (if (i32.eqz (global.get $rrcuSpans)) (then (return (i32.const 0))))
+        (memory.fill (global.get $rrcuSpans) (i32.const 0) (global.get $RRCU_SPANS_SIZE))))
+    (local.set $span (call $rrcuInput (local.get $stream)))
+    (i32.store offset=4 (local.get $span) (i32.const 0))
+    (call $remoteRasterAppend (local.get $span) (local.get $length)))
+
+  ;; Reads the four inputs of a frame, and the visible rectangle of its
+  ;; Configuration in CSS px. The server then sends the streams 0, 1 and 5
+  ;; of remote_raster_culled_pointer and remote_raster_culled_length.
+  ;; Returns 1 when they lack a draw, 0 when they are the inputs (no draw is
+  ;; far from the viewport, or the streams break a rule that the encoder
+  ;; reports), -1 when the memory cannot grow.
+  (func (export "remote_raster_cull") (param $visibleX f64) (param $visibleY f64) (param $visibleWidth f64) (param $visibleHeight f64) (result i32)
+    (local $result i32)
+    (if (i32.eqz (global.get $rrcuSpans)) (then (unreachable)))
+    (local.set $result (call $rrcuFrame
+      (i32.load (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_COMMANDS))) (i32.load offset=4 (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_COMMANDS)))
+      (i32.load (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_GLYPHS))) (i32.load offset=4 (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_GLYPHS)))
+      (i32.load (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE))) (i32.load offset=4 (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_SCROLL_TABLE)))
+      (i32.load (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS))) (i32.load offset=4 (call $rrcuInput (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)))
+      (local.get $visibleX) (local.get $visibleY) (local.get $visibleWidth) (local.get $visibleHeight)))
+    (global.set $rrcuCulled (i32.eq (local.get $result) (i32.const 1)))
+    (local.get $result))
+
+  (func $rrcuFrame (param $commands i32) (param $commandsLength i32) (param $glyphs i32) (param $glyphsLength i32)
+    (param $scroll i32) (param $scrollLength i32) (param $requests i32) (param $requestsLength i32)
+    (param $visibleX f64) (param $visibleY f64) (param $visibleWidth f64) (param $visibleHeight f64) (result i32)
+    (local $offset i32) (local $command i32) (local $size i32) (local $opcode i32) (local $span i32) (local $stack i32) (local $row i32)
+    (local $reference i32) (local $written i32) (local $kept i32) (local $dropped i32) (local $verbatim i32) (local $removable i32)
+    (local $shiftX f64) (local $shiftY f64) (local $at i32) (local $end i32) (local $path i32) (local $draws i32)
+    (local $rows i32) (local $rowCount i32) (local $rowIndex i32)
+    (local $glyphOffset i32) (local $glyphBytes i32) (local $sourceGlyphs i32) (local $sourceBytes i32) (local $targetGlyphs i32) (local $target i32)
+    (local.set $span (call $rrcuSpan (global.get $RRCU_COMMANDS)))
+    (local.set $stack (call $rrcuSpan (global.get $RRCU_STACK)))
+    (i32.store offset=4 (local.get $span) (i32.const 0))
+    (i32.store offset=4 (local.get $stack) (i32.const 0))
+    (i32.store offset=4 (call $rrcuSpan (global.get $RRCU_GLYPHS)) (i32.const 0))
+    (i32.store offset=4 (call $rrcuSpan (global.get $RRCU_REQUESTS)) (i32.const 0))
+    (if (i32.eqz (call $remoteRasterZeroSpan (call $rrcuSpan (global.get $RRCU_PATHS)) (global.get $RRCU_PATH_BYTES)))
+      (then (return (i32.const -1))))
+    (if (i32.ge_u (local.get $requestsLength) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+      (then
+        (local.set $rows (i32.add (local.get $requests) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))
+        (local.set $rowCount (i32.div_u (i32.sub (local.get $requestsLength) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+          (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))))
+    (if (i32.eqz (call $remoteRasterZeroSpan (call $rrcuSpan (global.get $RRCU_ROWS))
+          (i32.add (i32.shr_u (local.get $rowCount) (i32.const 3)) (i32.const 1))))
+      (then (return (i32.const -1))))
+    (global.set $rrcuLeft (f64.sub (call $rrcuStep (local.get $visibleX)) (global.get $GLINT_CULL_STEP)))
+    (global.set $rrcuTop (f64.sub (call $rrcuStep (local.get $visibleY)) (global.get $GLINT_CULL_STEP)))
+    (global.set $rrcuRight (f64.add (call $rrcuStep (f64.add (local.get $visibleX) (local.get $visibleWidth))) (global.get $GLINT_CULL_STEP)))
+    (global.set $rrcuBottom (f64.add (call $rrcuStep (f64.add (local.get $visibleY) (local.get $visibleHeight))) (global.get $GLINT_CULL_STEP)))
+    (local.set $sourceGlyphs (i32.const -1))
+    (block $commandsDone (loop $commandsLoop
+      (br_if $commandsDone (i32.ge_u (local.get $offset) (local.get $commandsLength)))
+      (local.set $command (i32.add (local.get $commands) (local.get $offset)))
+      (local.set $size (call $renderer_engine_rasterCommandSize (local.get $command) (i32.sub (local.get $commandsLength) (local.get $offset))))
+      (if (i32.eqz (local.get $size)) (then (return (i32.const 0))))
+      (local.set $offset (i32.add (local.get $offset) (local.get $size)))
+      (local.set $opcode (i32.load8_u (local.get $command)))
+      ;; Node markers stay on the server.
+      (br_if $commandsLoop (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_SET_NODE)))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_SET_SCROLL))
+        (then
+          (local.set $reference (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_SET_SCROLL_OFFSET_REF))))
+          (if (i32.gt_u (i32.shl (i32.add (local.get $reference) (i32.const 1)) (i32.const 3)) (local.get $scrollLength))
+            (then (return (i32.const 0))))
+          (local.set $shiftX (f64.const 0))
+          (local.set $shiftY (f64.const 0))
+          (if (local.get $reference)
+            (then
+              (local.set $at (i32.add (local.get $scroll) (i32.shl (local.get $reference) (i32.const 3))))
+              (local.set $shiftX (call $rrcuStep (f64.promote_f32 (f32.load (local.get $at)))))
+              (local.set $shiftY (call $rrcuStep (f64.promote_f32 (f32.load offset=4 (local.get $at)))))))
+          (br $commandsLoop)))
+      ;; A pop: the pair goes when no draw is between them.
+      (if (i32.or (i32.or (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_POP_CLIP))
+            (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_POP_OPACITY)))
+            (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_POP_PATTERN)))
+        (then
+          (local.set $at (i32.load offset=4 (local.get $stack)))
+          (if (i32.eqz (local.get $at)) (then (return (i32.const 0))))
+          (local.set $at (i32.sub (local.get $at) (global.get $RRCU_STACK_ROW)))
+          (i32.store offset=4 (local.get $stack) (local.get $at))
+          (local.set $row (i32.add (i32.load (local.get $stack)) (local.get $at)))
+          (local.set $removable (i32.load offset=12 (local.get $row)))
+          (if (i32.and (i32.eq (local.get $removable) (i32.const 1)) (i32.le_u (local.get $kept) (i32.load (local.get $row))))
+            (then
+              (i32.store offset=4 (local.get $span) (i32.load (local.get $row)))
+              (local.set $written (i32.load offset=4 (local.get $row)))
+              (br $commandsLoop)))
+          ;; The filter group or the pattern that kept its draws ends.
+          (if (i32.eq (local.get $removable) (i32.const 2))
+            (then (local.set $verbatim (i32.sub (local.get $verbatim) (i32.const 1)))))
+          (if (i32.eqz (call $rrcuPut (local.get $command) (local.get $size))) (then (return (i32.const -1))))
+          ;; The scroll reference after a pattern is that at its push.
+          (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_POP_PATTERN))
+            (then
+              (local.set $written (i32.load offset=4 (local.get $row)))
+              (local.set $reference (i32.load offset=8 (local.get $row)))))
+          (br $commandsLoop)))
+      ;; A push: $removable is 1 for a pair that paints nothing of its own,
+      ;; 2 for one whose content can show away from where it draws: a group
+      ;; with filters, and the tile of a pattern.
+      (local.set $removable (i32.const 0))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_PUSH_CLIP))
+        (then
+          (local.set $removable (i32.const 1))
+          (call $rrcuMarkClipPaths (i32.add (local.get $command) (global.get $renderer_engine_CMD_PUSH_CLIP_HEADER_SIZE))
+            (i32.load16_u offset=2 (local.get $command)))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_PUSH_OPACITY))
+        (then
+          (local.set $removable (select (i32.const 2)
+            (i32.or (i32.and (i32.load8_u offset=1 (local.get $command)) (global.get $renderer_engine_CMD_PUSH_OPACITY_FLAG_MASK))
+              (i32.load8_u offset=4 (local.get $command)))
+            (i32.load16_u offset=2 (local.get $command))))
+          ;; A masked group and a group with a composite operator paint also
+          ;; when they hold no draw.
+          (if (i32.ne (local.get $removable) (i32.const 2))
+            (then (local.set $removable (select (i32.const 3) (i32.const 1) (local.get $removable)))))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_PUSH_PATTERN)) (then (local.set $removable (i32.const 2))))
+      (local.set $draws (i32.or
+        (i32.and (i32.ge_u (local.get $opcode) (global.get $renderer_engine_CMD_RECT)) (i32.le_u (local.get $opcode) (global.get $renderer_engine_CMD_BOX_SHADOW)))
+        (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_SVG_PATH))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_TEXT))
+        (then
+          (local.set $glyphOffset (i32.load (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GOFF))))
+          (local.set $glyphBytes (i32.mul (i32.load16_u (i32.add (local.get $command) (global.get $renderer_engine_CMD_TEXT_OFFSET_GCOUNT)))
+            (global.get $renderer_engine_GLYPH_ENTRY_SIZE)))
+          (if (i32.or (i32.gt_u (local.get $glyphOffset) (local.get $glyphsLength))
+                (i32.gt_u (local.get $glyphBytes) (i32.sub (local.get $glyphsLength) (local.get $glyphOffset))))
+            (then (return (i32.const 0))))))
+      (if (i32.and (local.get $draws) (i32.eqz (local.get $verbatim)))
+        (then (if (call $rrcuOutside (local.get $command) (local.get $opcode) (local.get $glyphs) (local.get $shiftX) (local.get $shiftY))
+          (then
+            (local.set $dropped (i32.const 1))
+            (br $commandsLoop)))))
+      ;; Each other command than a removable push reads the scroll reference
+      ;; or counts as a draw.
+      (if (i32.ne (local.get $removable) (i32.const 1))
+        (then (if (i32.ne (local.get $written) (local.get $reference))
+          (then
+            (if (i32.eqz (call $rrcuPutScroll (local.get $reference))) (then (return (i32.const -1))))
+            (local.set $written (local.get $reference))))))
+      (if (local.get $removable)
+        (then
+          (local.set $row (call $remoteRasterAppend (local.get $stack) (global.get $RRCU_STACK_ROW)))
+          (if (i32.eqz (local.get $row)) (then (return (i32.const -1))))
+          (i32.store (local.get $row) (i32.load offset=4 (local.get $span)))
+          (i32.store offset=4 (local.get $row) (local.get $written))
+          (i32.store offset=8 (local.get $row) (local.get $reference))
+          (i32.store offset=12 (local.get $row) (local.get $removable))
+          (if (i32.eq (local.get $removable) (i32.const 2))
+            (then (local.set $verbatim (i32.add (local.get $verbatim) (i32.const 1)))))))
+      (local.set $target (i32.load offset=4 (local.get $span)))
+      (if (i32.eqz (call $rrcuPut (local.get $command) (local.get $size))) (then (return (i32.const -1))))
+      (if (i32.ne (local.get $removable) (i32.const 1)) (then (local.set $kept (i32.load offset=4 (local.get $span)))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_SVG_PATH))
+        (then (call $rrcuMarkPath (i32.load16_u offset=2 (local.get $command)))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_PUSH_BACKDROP_FILTER))
+        (then (call $rrcuMarkClipPaths (i32.add (local.get $command) (i32.add (i32.const 8) (i32.mul (i32.load16_u offset=2 (local.get $command)) (i32.const 84))))
+          (i32.const 1))))
+      (if (i32.eq (local.get $opcode) (global.get $renderer_engine_CMD_TEXT))
+        (then
+          (call $rrcuMarkGlyphs (local.get $command) (i32.add (local.get $glyphs) (local.get $glyphOffset))
+            (i32.div_u (local.get $glyphBytes) (global.get $renderer_engine_GLYPH_ENTRY_SIZE)) (local.get $rows) (local.get $rowCount))
+          ;; The shadow passes of a run and the run read the same entries.
+          (if (i32.or (i32.ne (local.get $glyphOffset) (local.get $sourceGlyphs)) (i32.gt_u (local.get $glyphBytes) (local.get $sourceBytes)))
+            (then
+              (local.set $sourceGlyphs (local.get $glyphOffset))
+              (local.set $sourceBytes (local.get $glyphBytes))
+              (local.set $targetGlyphs (i32.load offset=4 (call $rrcuSpan (global.get $RRCU_GLYPHS))))
+              (if (i32.eqz (call $remoteRasterPutBytes (call $rrcuSpan (global.get $RRCU_GLYPHS))
+                    (i32.add (local.get $glyphs) (local.get $glyphOffset)) (local.get $glyphBytes)))
+                (then (return (i32.const -1))))))
+          (i32.store align=1 (i32.add (i32.add (i32.load (local.get $span)) (local.get $target)) (global.get $renderer_engine_CMD_TEXT_OFFSET_GOFF))
+            (local.get $targetGlyphs))))
+      (br $commandsLoop)))
+    (if (i32.or (i32.eqz (local.get $dropped)) (i32.load offset=4 (local.get $stack))) (then (return (i32.const 0))))
+    ;; The requests: the header (the row count, then the revision), the
+    ;; glyph rows that kept text names, and the path rows that a kept
+    ;; command names. A color glyph program and a device coverage name their
+    ;; paths, too: their rows stay.
+    (if (i32.lt_u (local.get $requestsLength) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+      (then (return (i32.const 1))))
+    (local.set $span (call $rrcuSpan (global.get $RRCU_REQUESTS)))
+    (if (i32.eqz (call $remoteRasterPutBytes (local.get $span) (local.get $requests) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))
+      (then (return (i32.const -1))))
+    (local.set $at (i32.add (local.get $requests) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE)))
+    (local.set $end (i32.add (local.get $requests) (local.get $requestsLength)))
+    (block $rowsDone (loop $rows
+      (br_if $rowsDone (i32.gt_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)) (local.get $end)))
+      (block $row
+        (if (i32.ne (i32.load16_u (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_KIND)))
+              (global.get $renderer_engine_GLYPH_REQUEST_KIND_GLYPH))
+          (then
+            (local.set $path (i32.load (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_PATH_INDEX))))
+            (if (i32.and
+                  (i32.or (i32.lt_u (local.get $path) (global.get $renderer_engine_COLOR_GLYPH_PATH_INDEX_BASE))
+                    (i32.and (i32.ge_u (local.get $path) (global.get $renderer_engine_TEXT_STROKE_PATH_INDEX_BASE))
+                      (i32.lt_u (local.get $path) (global.get $renderer_engine_DEVICE_COVERAGE_PATH_INDEX_BASE))))
+                  (i32.eqz (i32.and (i32.load8_u (i32.add (i32.load (call $rrcuSpan (global.get $RRCU_PATHS))) (i32.shr_u (local.get $path) (i32.const 3))))
+                    (i32.shl (i32.const 1) (i32.and (local.get $path) (i32.const 7))))))
+              (then (br $row))))
+          (else (br_if $row (i32.eqz (i32.and
+            (i32.load8_u (i32.add (i32.load (call $rrcuSpan (global.get $RRCU_ROWS))) (i32.shr_u (local.get $rowIndex) (i32.const 3))))
+            (i32.shl (i32.const 1) (i32.and (local.get $rowIndex) (i32.const 7))))))))
+        (if (i32.eqz (call $remoteRasterPutBytes (local.get $span) (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+          (then (return (i32.const -1)))))
+      (local.set $at (i32.add (local.get $at) (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+      (local.set $rowIndex (i32.add (local.get $rowIndex) (i32.const 1)))
+      (br $rows)))
+    (i32.store (i32.load (local.get $span)) (i32.div_u
+      (i32.sub (i32.load offset=4 (local.get $span)) (global.get $renderer_engine_GLYPH_REQUEST_HEADER_SIZE))
+      (global.get $renderer_engine_GLYPH_REQUEST_ROW_SIZE)))
+    (i32.const 1))
+
+  ;; The span that the server sends as stream $stream: 0 commands, 1
+  ;; glyphs, 5 requests.
+  (func $rrcuResult (param $stream i32) (result i32)
+    (if (i32.eqz (global.get $rrcuCulled)) (then (return (call $rrcuInput (local.get $stream)))))
+    (if (i32.eqz (local.get $stream)) (then (return (call $rrcuSpan (global.get $RRCU_COMMANDS)))))
+    (if (i32.eq (local.get $stream) (global.get $REMOTE_RASTER_STREAM_GLYPHS)) (then (return (call $rrcuSpan (global.get $RRCU_GLYPHS)))))
+    (if (i32.ne (local.get $stream) (global.get $REMOTE_RASTER_STREAM_RESOURCE_REQUESTS)) (then (unreachable)))
+    (call $rrcuSpan (global.get $RRCU_REQUESTS)))
+  (func (export "remote_raster_culled_pointer") (param $stream i32) (result i32)
+    (i32.load (call $rrcuResult (local.get $stream))))
+  (func (export "remote_raster_culled_length") (param $stream i32) (result i32)
+    (i32.load offset=4 (call $rrcuResult (local.get $stream))))
+
+  ;; Server, resources phase: the frame does not draw engine image $image
+  ;; of entry kind $kind, and the document still does, away from the
+  ;; viewport. A client that holds the image keeps it, so that a scroll back
+  ;; sends no image again. Returns 1 when the client holds it, else 0.
+  (func (export "remote_raster_image_retain") (param $state i32) (param $image i32) (param $kind i32) (result i32)
+    (local $ledger i32) (local $entry i32) (local $end i32) (local $number i32) (local $slot i32)
+    (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_ENTRY_CANVAS_COMMANDS))
+      (then (local.set $kind (global.get $REMOTE_RASTER_IMAGE_DECODED))))
+    (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP)) (then (return (i32.const 0))))
+    (local.set $slot (i32.sub (local.get $image) (call $remoteRasterImageBase (local.get $kind))))
+    (if (i32.ge_u (local.get $slot) (call $remoteRasterImageSpace (local.get $kind))) (then (return (i32.const 0))))
+    (local.set $number (call $remoteRasterSlotNumber (local.get $state)
+      (select (global.get $remoteRasterBitmapImageMap) (global.get $remoteRasterDecodedImageMap)
+        (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))) (local.get $slot)))
+    (if (i32.lt_s (local.get $number) (i32.const 0)) (then (return (i32.const 0))))
+    (local.set $number (i32.add (call $remoteRasterImageBase (local.get $kind)) (local.get $number)))
+    (local.set $ledger (call $remoteRasterSpanAt (local.get $state) (global.get $remoteRasterImageLedger)))
+    (local.set $entry (i32.load (local.get $ledger)))
+    (local.set $end (i32.add (local.get $entry) (i32.load offset=4 (local.get $ledger))))
+    (block $done (loop $search
+      (br_if $done (i32.ge_u (local.get $entry) (local.get $end)))
+      (if (i32.eq (i32.load (local.get $entry)) (local.get $number))
+        (then
+          (i32.store offset=8 (local.get $entry) (i32.load (i32.add (local.get $state) (global.get $remoteRasterRound))))
+          (return (i32.const 1))))
+      (local.set $entry (i32.add (local.get $entry) (i32.const 12)))
+      (br $search)))
+    (i32.const 0))

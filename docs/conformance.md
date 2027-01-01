@@ -1,6 +1,6 @@
 # Glint conformance
 
-**Status:** NORMATIVE for format version 16 and clip format version 2
+**Status:** NORMATIVE for format version 17 and clip format version 2
 ([the specification](specification.md), [Glint clips](clips.md)).
 
 A client conforms when it draws the expected frames of the conformance
@@ -224,7 +224,7 @@ Defined in [Glint clips](clips.md).
 
 | Item | Clips |
 | --- | --- |
-| A still: one Keyframe at time 0 | `colr-glyphs`, `demo-first-frame`, `glyph-kinds`, `paint-kinds` |
+| A still: one Keyframe at time 0 | `colr-glyphs`, `demo-first-frame`, `glyph-kinds`, `image-files`, `paint-kinds` |
 | Delta frames | `canvas-2d`, `configuration`, `content-kinds`, `dashboard-motion`, `glint-hotspots`, `image-kinds`, `scrolling`, `svg-paths`, `wave` |
 | More than one keyframe point | `canvas-2d`, `configuration`, `content-kinds`, `dashboard-motion`, `glint-hotspots`, `wave` |
 | A keyframe point whose list leaves out a replaced Resource record | `canvas-2d`, `configuration`, `content-kinds` |
@@ -232,7 +232,7 @@ Defined in [Glint clips](clips.md).
 | Segment records | `glint-hotspots` |
 | Hotspots records | `glint-hotspots` |
 | A Hotspots record without a hotspot | `glint-hotspots` |
-| Codec none | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
+| Codec none | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
 | Codec zstd | none |
 | Codec deflate-raw | none |
 
@@ -242,7 +242,7 @@ Defined in "Configuration (2)" in [the resources](resources.md).
 
 | Item | Clips |
 | --- | --- |
-| Render mode 0 (standard dynamic range) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
+| Render mode 0 (standard dynamic range) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
 | Render mode 1 (high dynamic range) | none |
 | A device scale other than 1 | `configuration`, `content-kinds`, `dashboard-motion`, `glint-hotspots`, `image-kinds`, `scrolling`, `svg-paths`, `wave` |
 | A visible rectangle that does not start at (0, 0) | `configuration` |
@@ -292,7 +292,7 @@ Defined in "Image (4)" and "Image release (5)" in [the resources](resources.md).
 
 | Item | Clips |
 | --- | --- |
-| An Image message of entry kind 0 (decoded image) | `canvas-2d`, `content-kinds`, `image-kinds` |
+| An Image message of entry kind 0 (decoded image) | `canvas-2d`, `content-kinds`, `image-files`, `image-kinds` |
 | An Image message of entry kind 1 with whole pixel 0 (`CBDT`) | `content-kinds`, `glyph-kinds` |
 | An Image message of entry kind 1 with whole pixel 1 (`sbix`) | `glyph-kinds` |
 | An Image message with contents opaque 1 | none |
@@ -304,6 +304,9 @@ Defined in "Image (4)" and "Image release (5)" in [the resources](resources.md).
 | Sample type uint16 | `image-kinds` |
 | Sample type float16 | none |
 | Sample type float32 | none |
+| An image file (sample type 4): jpeg | `image-files` |
+| An image file (sample type 4): png | `image-files` |
+| An image file (sample type 4): webp | `image-files` |
 | Alpha mode opaque | `content-kinds`, `image-kinds` |
 | Alpha mode straight | `canvas-2d`, `content-kinds`, `glyph-kinds`, `image-kinds` |
 | Alpha mode premultiplied | none |
@@ -358,12 +361,13 @@ Defined in "Canvas data (18)" and "Canvas (19)" in [the resources](resources.md)
 | Item | Clips |
 | --- | --- |
 | Canvas data of data kind 0 (font file) | `content-kinds` |
-| Canvas data of data kind 1 (image) | `canvas-2d`, `content-kinds` |
-| Canvas data of data kind 2 (command list) | `canvas-2d`, `content-kinds` |
+| Canvas data of data kind 1 (image) with pixels | `canvas-2d`, `content-kinds` |
+| Canvas data of data kind 1 (image) with an image file | `image-files` |
+| Canvas data of data kind 2 (command list) | `canvas-2d`, `content-kinds`, `image-files` |
 | Canvas data of data kind 3 (document drawing) | `content-kinds` |
 | A document drawing whose Font names a font file of Canvas data | `content-kinds` |
 | A Canvas message of a document drawing | `content-kinds` |
-| A command list with an image source | `canvas-2d`, `content-kinds` |
+| A command list with an image source | `canvas-2d`, `content-kinds`, `image-files` |
 | A command list with a command list source | `canvas-2d`, `content-kinds` |
 | A command list with a font row | `content-kinds` |
 | A command list with a pixel block of 8-bit samples | `canvas-2d`, `content-kinds` |
@@ -371,7 +375,7 @@ Defined in "Canvas data (18)" and "Canvas (19)" in [the resources](resources.md)
 | A command list of bitmap format 1 (float16) | `canvas-2d` |
 | A command list of color space display-p3 | `canvas-2d` |
 | A command list of an opaque canvas | `canvas-2d` |
-| A Canvas message | `canvas-2d`, `content-kinds` |
+| A Canvas message | `canvas-2d`, `content-kinds`, `image-files` |
 | A Canvas message that replaces the canvas at its index | `canvas-2d`, `content-kinds` |
 | An Image message and a Canvas message at one image index | none |
 
@@ -381,12 +385,12 @@ Defined in "Stream 0: commands" in [the frame streams](streams.md).
 
 | Item | Clips |
 | --- | --- |
-| Rect (1) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
+| Rect (1) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
 | Text (2) | `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glyph-kinds`, `paint-kinds`, `scrolling`, `wave` |
-| Image (3) | `canvas-2d`, `content-kinds`, `glyph-kinds`, `image-kinds` |
+| Image (3) | `canvas-2d`, `content-kinds`, `glyph-kinds`, `image-files`, `image-kinds` |
 | Box shadow (4) | `content-kinds`, `dashboard-motion`, `demo-first-frame`, `paint-kinds` |
-| Push clip (5) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
-| Pop clip (6) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| Push clip (5) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| Pop clip (6) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
 | Push group (7) | `colr-glyphs`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glyph-kinds`, `paint-kinds`, `svg-paths` |
 | Pop group (8) | `colr-glyphs`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glyph-kinds`, `paint-kinds`, `svg-paths` |
 | SVG path (9) | `colr-glyphs`, `content-kinds`, `glyph-kinds`, `svg-paths` |
@@ -400,7 +404,7 @@ Defined in "Stream 0: commands" in [the frame streams](streams.md).
 | Pop blend layer (17) | `paint-kinds` |
 | Pop background (18) | `paint-kinds` |
 | Set scroll (20) | `scrolling` |
-| Scrollbar (22) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| Scrollbar (22) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
 | Color glyph (23) | `content-kinds`, `glyph-kinds` |
 
 ### Rect and box shadow
@@ -409,7 +413,7 @@ Defined in "Rect (1)" and "Box shadow (4)" in [the frame streams](streams.md).
 
 | Item | Clips |
 | --- | --- |
-| A rect that paints its fill (`flags & 3` = 1) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
+| A rect that paints its fill (`flags & 3` = 1) | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths`, `wave` |
 | A rect that paints its border (`flags & 3` = 2) | `content-kinds`, `dashboard-motion`, `demo-first-frame`, `paint-kinds`, `scrolling` |
 | A rect that paints its fill and its border (`flags & 3` = 3) | `dashboard-motion`, `glint-hotspots`, `paint-kinds`, `svg-paths` |
 | A rect with TRANSFORM | `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `paint-kinds`, `svg-paths` |
@@ -486,7 +490,7 @@ Defined in "Text (2)", "Image (3)", "Color glyph (23)" and "SVG path (9)" in [th
 | A text command with a weight that is not a multiple of 100 | `content-kinds`, `glyph-kinds` |
 | A text command with a variation key | `content-kinds` |
 | A glyph entry of glyph 65535 | `colr-glyphs`, `content-kinds`, `dashboard-motion`, `glyph-kinds` |
-| An image command of kind 0 | `canvas-2d`, `content-kinds`, `image-kinds` |
+| An image command of kind 0 | `canvas-2d`, `content-kinds`, `image-files`, `image-kinds` |
 | An image command of kind 1 | `content-kinds`, `glyph-kinds` |
 | An image command with TRANSFORM | `image-kinds` |
 | An image command with PIXELATED | `content-kinds`, `image-kinds` |
@@ -507,7 +511,7 @@ Defined in "Clip entry" to "Background commands" in [the frame streams](streams.
 
 | Item | Clips |
 | --- | --- |
-| A push clip without entries | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| A push clip without entries | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
 | A push clip with more than one entry | `colr-glyphs`, `content-kinds`, `demo-first-frame`, `scrolling`, `svg-paths` |
 | A clip entry with radii | `content-kinds`, `dashboard-motion`, `demo-first-frame`, `paint-kinds`, `scrolling` |
 | A clip entry with AFFINE that folds into a rectangle | none |
@@ -591,8 +595,8 @@ Defined in "Set scroll (20)", "Scrollbar (22)" and streams 2, 4 and 5 in [the fr
 | Item | Clips |
 | --- | --- |
 | A scroll entry other than entry 0 | `scrolling` |
-| A scrollbar command of the viewport group | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
-| A scrollbar command of a scroller group | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| A scrollbar command of the viewport group | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
+| A scrollbar command of a scroller group | `canvas-2d`, `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glint-hotspots`, `glyph-kinds`, `image-files`, `image-kinds`, `paint-kinds`, `scrolling`, `svg-paths` |
 | Scrollbar rows | `scrolling` |
 | A glyph row of stream 5 | `colr-glyphs`, `configuration`, `content-kinds`, `dashboard-motion`, `demo-first-frame`, `glyph-kinds`, `paint-kinds`, `scrolling`, `wave` |
 | A path row of stream 5 | `colr-glyphs`, `content-kinds`, `glyph-kinds`, `svg-paths` |
@@ -619,9 +623,9 @@ Defined in "Errors" in [the specification](specification.md) and in [the clips](
 | Error 21: a stream that breaks its record rules before the plan | none |
 | Error 22: an Image enumeration value outside its table | `image-transfer-7` |
 | Error 23: an Image, Image release, Path or Canvas kind or index outside its space | `canvas-index-outside` |
-| Error 36: a Canvas data kind or payload layout that format 16 does not have | `canvas-data-kind-4` |
+| Error 36: a Canvas data kind or payload layout that format 17 does not have | `canvas-data-kind-4` |
 | Error 37: a Canvas data payload whose SHA-256 differs from its identity, or a name of data that the client does not hold | `canvas-identity-differs`, `canvas-list-missing` |
-| Error 24: not a clip of version 2 with messages of format 16 | `format-version-7` |
+| Error 24: not a clip of version 2 with messages of format 17 | `format-version-7` |
 | Error 25: an unknown record kind | none |
 | Error 26: a record out of the order of a clip | none |
 | Error 27: a presentation time out of order | none |

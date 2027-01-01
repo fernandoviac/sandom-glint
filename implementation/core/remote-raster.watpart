@@ -1,6 +1,6 @@
   ;; The remote raster stream (docs/specifications/remote-raster-stream.md;
-  ;; the Glint stream format 16). A server endpoint encodes the six
-  ;; plan-input streams of each frame in the records of format 16
+  ;; the Glint stream format 17). A server endpoint encodes the six
+  ;; plan-input streams of each frame in the records of format 17
   ;; (remote-raster-format.watpart) as a keyframe or as a delta against the
   ;; frame the client acknowledged, and writes the resource messages. A
   ;; client endpoint reads every message, decodes frames into complete
@@ -8,7 +8,7 @@
   ;; host copies bytes into the spans these exports give, runs zstd over
   ;; the payload span, and moves each finished message.
 
-  (global $REMOTE_RASTER_VERSION i32 (i32.const 16)) (; host ;)
+  (global $REMOTE_RASTER_VERSION i32 (i32.const 17)) (; host ;)
   (global $REMOTE_RASTER_KIND_HELLO i32 (i32.const 1)) (; host ;)
   (global $REMOTE_RASTER_KIND_CONFIGURATION i32 (i32.const 2)) (; host ;)
   (global $REMOTE_RASTER_KIND_FONT i32 (i32.const 3)) (; host ;)
@@ -79,7 +79,7 @@
   (global $REMOTE_RASTER_ERROR_SEQUENCE i32 (i32.const 11))
   (global $REMOTE_RASTER_ERROR_STATE i32 (i32.const 12))
   (global $REMOTE_RASTER_ERROR_PATH i32 (i32.const 13)) (; host ;)
-  (global $REMOTE_RASTER_ERROR_CAPACITY i32 (i32.const 14))
+  (global $REMOTE_RASTER_ERROR_CAPACITY i32 (i32.const 14)) (; host ;)
   (global $REMOTE_RASTER_ERROR_CODEC i32 (i32.const 15))
   (global $REMOTE_RASTER_ERROR_CANVAS i32 (i32.const 16)) (; host ;)
   (global $REMOTE_RASTER_ERROR_FONT_FILE i32 (i32.const 17))
@@ -89,10 +89,10 @@
   ;; A stream of a frame whose length or request row breaks its record
   ;; rules (remote_raster_frame_decode).
   (global $REMOTE_RASTER_ERROR_STREAM_RECORD i32 (i32.const 21))
-  ;; An image whose encoding format 16 does not carry: an ICC transfer
+  ;; An image whose encoding format 17 does not carry: an ICC transfer
   ;; function, or an enumeration value outside the format's table.
   (global $REMOTE_RASTER_ERROR_IMAGE_ENCODING i32 (i32.const 22)) (; host ;)
-  ;; An Image, Image release, Path or Canvas message whose kind format 16 does not
+  ;; An Image, Image release, Path or Canvas message whose kind format 17 does not
   ;; have, or whose index is outside the index space of its kind. The
   ;; offset is the kind, the value the index.
   (global $REMOTE_RASTER_ERROR_RESOURCE_INDEX i32 (i32.const 23)) (; host ;)
@@ -116,9 +116,12 @@
   ;; Image entry kinds.
   (global $REMOTE_RASTER_IMAGE_DECODED i32 (i32.const 0)) (; host ;)
   (global $REMOTE_RASTER_IMAGE_GLYPH_BITMAP i32 (i32.const 1)) (; host ;)
+  ;; The sample type of an Image message, or of an image of Canvas data,
+  ;; whose payload is an image file and not pixels: the client decodes it.
+  (global $REMOTE_RASTER_SAMPLE_IMAGE_FILE i32 (i32.const 4)) (; host ;)
 
   ;; Endpoint state. A span is three words: pointer, length, capacity.
-  (global $remoteRasterStateSize i32 (i32.const 1676))
+  (global $remoteRasterStateSize i32 (i32.const 1716))
   (global $remoteRasterErrorCode i32 (i32.const 0))
   (global $remoteRasterErrorOffset i32 (i32.const 4))
   (global $remoteRasterErrorValue i32 (i32.const 8))
@@ -139,7 +142,7 @@
   ;; A slot is six spans of the engine records (72 bytes), then its
   ;; sequence (72), its command revision (76), its status (80: 0 free, 1 in
   ;; flight on a server or kept on a client), its payload bytes (84) and
-  ;; six spans of the format 16 records (88). A server writes the engine
+  ;; six spans of the format 17 records (88). A server writes the engine
   ;; spans and encodes the wire spans; a client receives the wire spans
   ;; and decodes the engine spans.
   (global $remoteRasterSlots i32 (i32.const 100))
@@ -150,7 +153,7 @@
   (global $REMOTE_RASTER_FRAMES_IN_FLIGHT i32 (i32.const 16)) (; host ;)
   (global $REMOTE_RASTER_BYTES_IN_FLIGHT i32 (i32.const 131072))
   ;; A frame also leaves only while the frames in flight hold fewer span
-  ;; bytes than this ($remoteRasterInFlightMemory): each holds its format 16
+  ;; bytes than this ($remoteRasterInFlightMemory): each holds its format 17
   ;; records until its Acknowledge, and a viewer
   ;; that acknowledges late would otherwise hold sixteen frames of a large
   ;; page. A held-back frame waits as the pending frame, which the next
@@ -228,11 +231,11 @@
   ;; order of first use: the n-th Color glyph message installs cache slot
   ;; n, the n-th path row path slot n. Both endpoints: the cache slots and
   ;; the path slots of the connection (a client installs connection slot n
-  ;; at engine slot n).
+  ;; at slot n of its own tables, $remoteRasterColorTables).
   (global $remoteRasterColorCursor i32 (i32.const 1048))
   (global $remoteRasterColorSlotMap i32 (i32.const 1052))
   (global $remoteRasterColorPathMap i32 (i32.const 1064))
-  ;; Server scratch of the format 16 encoder (remote-raster-format.watpart):
+  ;; Server scratch of the format 17 encoder (remote-raster-format.watpart):
   ;; the wire number of each engine scroll reference (u32 each), the (stop
   ;; count, stop index) rows of the frame's stop sets, and the engine node
   ;; of each scrollbar group (u32 each).
@@ -241,6 +244,9 @@
   (global $remoteRasterGroupMap i32 (i32.const 1100))
   (global $remoteRasterColorSlotCount i32 (i32.const 1112))
   (global $remoteRasterColorPathCount i32 (i32.const 1116))
+  ;; Client: the color glyph tables of the connection
+  ;; (remote-raster-color.watpart, $rrcTablesSwap), 40 bytes.
+  (global $remoteRasterColorTables i32 (i32.const 1676))
   ;; Server: the connection number + 1 of each engine color glyph path slot
   ;; whose layer path (path kind 1) a Path message sent (u32 each, indexed
   ;; by the engine path slot), and the count of those numbers.
@@ -471,7 +477,7 @@
   (func $remoteRasterSpan (param $state i32) (param $slot i32) (param $stream i32) (result i32)
     (i32.add (call $remoteRasterSlot (local.get $state) (local.get $slot)) (i32.mul (local.get $stream) (i32.const 12))))
 
-  ;; The span of the format 16 stream $stream in slot $slot.
+  ;; The span of the format 17 stream $stream in slot $slot.
   (func $remoteRasterWireSpan (param $state i32) (param $slot i32) (param $stream i32) (result i32)
     (i32.add (call $remoteRasterSlot (local.get $state) (local.get $slot))
       (i32.add (global.get $remoteRasterSlotWire) (i32.mul (local.get $stream) (i32.const 12)))))
@@ -512,7 +518,7 @@
     (call $remoteRasterSlotSpansRelease (local.get $state) (local.get $slot) (i32.const 0) (i32.const 12)))
 
   ;; Frees the spans $index to $end - 1 of slot $slot: 0 to 5 are its
-  ;; engine records, 6 to 11 its format 16 records.
+  ;; engine records, 6 to 11 its format 17 records.
   (func $remoteRasterSlotSpansRelease (param $state i32) (param $slot i32) (param $index i32) (param $end i32)
     (local $entry i32) (local $span i32)
     (local.set $entry (call $remoteRasterSlot (local.get $state) (local.get $slot)))
@@ -527,7 +533,7 @@
       (local.set $index (i32.add (local.get $index) (i32.const 1)))
       (br $spans))))
 
-  ;; The capacity of the format 16 spans of slot $slot. A frame in flight
+  ;; The capacity of the format 17 spans of slot $slot. A frame in flight
   ;; keeps these until its Acknowledge; its engine records leave when a
   ;; later frame is sent.
   (func $remoteRasterSlotMemory (param $state i32) (param $slot i32) (result i32)
@@ -1188,7 +1194,7 @@
   ;; ---------------------------------------------------------------------
   ;; Font numbers of the connection: every endpoint numbers the fonts of
   ;; its connection in the order in which its frames first use them, sends
-  ;; only those, and writes those numbers in the format 16 streams. The
+  ;; only those, and writes those numbers in the format 17 streams. The
   ;; messages of a frame then do not depend on the fonts that the engine
   ;; registered before. A font is used by a text command
   ;; (CMD_TEXT_OFFSET_FONT) and a glyph request of kind 0
@@ -1243,7 +1249,7 @@
     (local.get $number))
 
   ;; ---------------------------------------------------------------------
-  ;; Index kinds of format 16. Each image index and each path index has a
+  ;; Index kinds of format 17. Each image index and each path index has a
   ;; kind, and each kind has its own index space from 0. The engine keeps
   ;; one index for each, from the engine base of its kind; a server writes
   ;; the connection's number of each engine slot in its place.
@@ -1260,7 +1266,7 @@
       (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_GLYPH_BITMAP))))
 
   ;; The size of the index space of image kind $kind: 0 for a kind that
-  ;; format 16 does not have.
+  ;; format 17 does not have.
   (func $remoteRasterImageSpace (param $kind i32) (result i32)
     (if (i32.eq (local.get $kind) (global.get $REMOTE_RASTER_IMAGE_DECODED))
       (then (return (global.get $renderer_engine_COLOR_GLYPH_IMAGE_INDEX_BASE))))
@@ -1269,7 +1275,7 @@
     (i32.const 0))
 
   ;; The path kind of engine path index $index, or -1 for an index that
-  ;; format 16 does not carry (a device coverage index).
+  ;; format 17 does not carry (a device coverage index).
   (func $remoteRasterPathKind (param $index i32) (result i32)
     (if (i32.ge_u (local.get $index) (global.get $renderer_engine_DEVICE_COVERAGE_PATH_INDEX_BASE))
       (then (return (i32.const -1))))
@@ -1288,7 +1294,7 @@
     (i32.const 0))
 
   ;; The size of the index space of path kind $kind: 0 for a kind that
-  ;; format 16 does not have.
+  ;; format 17 does not have.
   (func $remoteRasterPathSpace (param $kind i32) (result i32)
     (if (i32.eq (local.get $kind) (global.get $GLINT_PATH_KIND_SVG))
       (then (return (global.get $renderer_engine_COLOR_GLYPH_PATH_INDEX_BASE))))
@@ -1307,7 +1313,7 @@
       (then (return (global.get $remoteRasterStrokePathMap))))
     (global.get $remoteRasterSvgPathMap))
 
-  ;; Server: the format 16 index of engine path index $path in the space of
+  ;; Server: the format 17 index of engine path index $path in the space of
   ;; its kind, the connection's number of its engine slot. The numbering of
   ;; each frame ($remoteRasterNumberFrame) numbers the SVG paths and the
   ;; text stroke paths; a color glyph layer path takes its number at its
@@ -1549,8 +1555,9 @@
     (i32.const 1))
 
   ;; Checks the enumerations of an image encoding against the tables of
-  ;; format 16: channel layout 0 to 3, sample type 0 to 3, alpha mode 0 to
-  ;; 2, transfer function 0 to 6 (no ICC profile), primaries 0 to 6.
+  ;; format 17: channel layout 0 to 3, sample type 0 to 3 or 4 (an image
+  ;; file), alpha mode 0 to 2, transfer function 0 to 6 (no ICC profile),
+  ;; primaries 0 to 6.
   ;; $at is the byte offset of the channel layout in the Image body.
   ;; Returns 1, or -1 with error 22 that names the field's offset and
   ;; value.
@@ -1558,7 +1565,7 @@
     (param $layout i32) (param $sample i32) (param $alphaMode i32) (param $transfer i32) (param $primaries i32) (result i32)
     (if (i32.gt_u (local.get $layout) (i32.const 3))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_IMAGE_ENCODING) (local.get $at) (local.get $layout)))))
-    (if (i32.gt_u (local.get $sample) (i32.const 3))
+    (if (i32.gt_u (local.get $sample) (global.get $REMOTE_RASTER_SAMPLE_IMAGE_FILE))
       (then (return (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_IMAGE_ENCODING)
         (i32.add (local.get $at) (i32.const 1)) (local.get $sample)))))
     (if (i32.gt_u (local.get $alphaMode) (i32.const 2))
@@ -1651,12 +1658,12 @@
       (then (drop (call $remoteRasterFail (local.get $state) (global.get $REMOTE_RASTER_ERROR_ALLOCATION) (i32.const 0) (local.get $pixels)))))
     (local.get $at))
 
-  ;; The size of the path record of format 16.
+  ;; The size of the path record of format 17.
   (global $GLINT_PATH_RECORD_SIZE i32 (i32.const 40))
   ;; Path (6): the definition of engine path index $path, named by its
   ;; index in the space of its path kind and its kind (a color glyph layer
   ;; path takes its connection number here, at its first Path message), in
-  ;; the path record of format 16 with the bounds of its path ($svgPathBounds,
+  ;; the path record of format 17 with the bounds of its path ($svgPathBounds,
   ;; at which an atlas entry of the path is placed), then the path text and
   ;; the dash floats. Returns the payload length, or -1.
   (func $remoteRasterPath (param $state i32) (param $path i32) (result i32)
@@ -1747,7 +1754,7 @@
       (f32.load offset=36 align=1 (local.get $at)) (f32.demote_f64 (global.get $svgPathBoundsMaximumY))))
 
   ;; Client: rewrites the payload of the received Path message from the
-  ;; path record of format 16 into the engine's definition record of its
+  ;; path record of format 17 into the engine's definition record of its
   ;; engine path index (remote_raster_resource_index) with its path text
   ;; and its dash floats after it; the record's pointer fields hold
   ;; offsets from the record's start. Returns 1, or -1 with error 3 for a
@@ -2242,7 +2249,7 @@
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterFlags)) (local.get $flags))
     (call $remoteRasterSendable (local.get $state)))
 
-  ;; Encodes the pending frame in the records of format 16 and puts it in
+  ;; Encodes the pending frame in the records of format 17 and puts it in
   ;; flight. The payload is the keyframe streams or the delta operations
   ;; against the base, the newest acknowledged frame. The frame's sequence
   ;; is its command revision, so that two connections to an unchanged
@@ -2265,7 +2272,7 @@
     (if (i32.lt_s (local.get $free) (i32.const 0)) (then (unreachable)))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterRolePending)) (local.get $free))
     ;; Only the pending frame and the newest sent frame keep engine
-    ;; records: a delta reads the format 16 records of its base, and a new
+    ;; records: a delta reads the format 17 records of its base, and a new
     ;; connection takes the newest frame.
     (local.set $entry (i32.const 0))
     (block $kept (loop $slots
@@ -3044,7 +3051,7 @@
   ;; Client: the engine index of the received Image, Image release or Path
   ;; message of kind $kind (fields 0 the index, 1 its kind): the engine
   ;; base of its kind plus the index. Returns it, or -1 with error 23 for a
-  ;; kind that format 16 does not have or an index outside its space.
+  ;; kind that format 17 does not have or an index outside its space.
   (func $remoteRasterReceivedResourceIndex (param $state i32) (param $kind i32) (result i32)
     (local $index f64) (local $indexKind i32) (local $space i32) (local $base i32)
     (local.set $index (call $remoteRasterFieldValue (local.get $state) (i32.const 0)))
@@ -3106,7 +3113,7 @@
   ;; width, 9 height, 10 row stride, 11 channel layout, 12 sample type, 13
   ;; bits, 14 alpha mode, 15 transfer, 16 primaries, 17 gamma, 18
   ;; reference white, 19 tone mapping. An entry kind (the image kind)
-  ;; outside format 16 is error 23; an enumeration outside format 16 is
+  ;; outside format 17 is error 23; an enumeration outside format 17 is
   ;; error 22.
   (func $remoteRasterReadImageHeader (param $state i32) (param $body i32) (param $bodyLength i32) (result i32)
     (local $read i32) (local $more i32) (local $kind i32)
@@ -3625,15 +3632,17 @@
       (i32.trunc_f64_u (call $remoteRasterFieldValue (local.get $state) (i32.const 1))))
     (i32.const 1))
 
-  ;; Client: decodes the current frame from the records of format 16 into
+  ;; Client: decodes the current frame from the records of format 17 into
   ;; the engine's records (remote-raster-format.watpart), checks their
   ;; record rules, and copies the decoded glyph entries into the engine's
   ;; glyph buffer, which raster_plan_prepare reads text glyphs from. The
   ;; other decoded streams stay in their spans
   ;; (remote_raster_plan_stream_pointer): raster_plan_prepare takes their
-  ;; addresses. Returns 1, or -1.
+  ;; addresses. The engine has the color glyph tables of this client until
+  ;; another client decodes a frame. Returns 1, or -1.
   (func (export "remote_raster_frame_decode") (param $state i32) (result i32)
     (local $span i32) (local $slot i32)
+    (call $rrcTablesShow (local.get $state))
     (local.set $slot (call $remoteRasterRole (local.get $state) (global.get $remoteRasterRoleBase)))
     (if (i32.lt_s (call $remoteRasterDecodeFrame (local.get $state) (local.get $slot)
           (i32.load (i32.add (local.get $state) (global.get $remoteRasterCurrentRevision)))) (i32.const 0))
@@ -3727,7 +3736,7 @@
       (br $rows)))
     (i32.const 1))
 
-  ;; The current frame of a client: its streams in the records of format 16.
+  ;; The current frame of a client: its streams in the records of format 17.
   (func (export "remote_raster_stream_pointer") (param $state i32) (param $stream i32) (result i32)
     (if (i32.ge_u (local.get $stream) (global.get $REMOTE_RASTER_STREAM_COUNT)) (then (unreachable)))
     (i32.load (call $remoteRasterWireSpan (local.get $state)

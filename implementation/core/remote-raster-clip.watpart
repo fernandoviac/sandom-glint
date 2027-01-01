@@ -14,8 +14,8 @@
 
   (global $REMOTE_RASTER_CLIP_VERSION i32 (i32.const 2)) (; host ;)
   (global $REMOTE_RASTER_CLIP_RECORD_HEADER i32 (i32.const 1))
-  (global $REMOTE_RASTER_CLIP_RECORD_RESOURCE i32 (i32.const 2))
-  (global $REMOTE_RASTER_CLIP_RECORD_FRAME i32 (i32.const 3))
+  (global $REMOTE_RASTER_CLIP_RECORD_RESOURCE i32 (i32.const 2)) (; host ;)
+  (global $REMOTE_RASTER_CLIP_RECORD_FRAME i32 (i32.const 3)) (; host ;)
   (global $REMOTE_RASTER_CLIP_RECORD_INDEX i32 (i32.const 4))
   ;; The Header record: its kind, its body length (one varint byte), then
   ;; the 45 bytes of its body; the offsets of the fields in the clip.

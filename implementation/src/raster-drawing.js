@@ -16,6 +16,13 @@
 // bitmap of a drawing has the pixels of a local raster of the image. A
 // drawing that holds drawings draws them first, each depth with a renderer
 // of its own, so that the image and path indices of the depths stay apart.
+//
+// A paint renderer has a renderer core and a glyph generator of its own,
+// two WebAssembly memories that go only with the garbage collector, and a
+// browser's process has room for some 124 of them. A caller that makes one
+// drawing renderer after another gives each the same `depths`, a list that
+// it keeps: the paint renderers stay in it, with their render contexts,
+// whose device and pipelines the next drawing would otherwise make again.
 import { createPaintRenderer } from "sandom/paint";
 import { connectRemoteRaster } from "./raster-stream-client.js";
 
@@ -29,21 +36,32 @@ const drawingSocket = () => ({
 });
 
 // `graphicsDevice` is the GPU device of the drawing renderers (null for
-// Sandom's default).
-export function createDrawingRenderer({ graphicsDevice = null } = {}) {
-  // For each depth: its renderer (a Promise) and the chain of its draws,
-  // which take turns, as one client draws at a time on a renderer.
-  const depths = [];
+// Sandom's default). `depths` holds for each depth its paint renderer (a
+// Promise) and the chain of its draws, which take turns, as one client draws
+// at a time on a renderer: also the draws of two drawing renderers that
+// share the list. Without `depths`, the drawing renderer has a list of its
+// own, and releases it at close.
+export function createDrawingRenderer({ graphicsDevice = null, depths = null } = {}) {
+  const ownsDepths = depths === null;
+  depths ??= [];
+  // The depths that this drawing renderer drew at.
+  const used = new Set();
   // The image entry of each drawing that this renderer drew, by its
   // identity (hex): the bitmap depends on the payload alone.
   const drawn = new Map();
   let closed = false;
 
   function depthAt(depth) {
-    depths[depth] ??= {
-      renderer: createPaintRenderer({ graphicsDevice, svgImageMode: true }),
-      turn: Promise.resolve(),
-    };
+    used.add(depth);
+    if (depths[depth] === undefined) {
+      const made = { renderer: createPaintRenderer({ graphicsDevice, svgImageMode: true }), turn: Promise.resolve() };
+      depths[depth] = made;
+      // A renderer that failed to make leaves the list: the next drawing
+      // makes another. The drawing that waits for it reports the error.
+      made.renderer.catch(() => {
+        if (depths[depth] === made) delete depths[depth];
+      });
+    }
     return depths[depth];
   }
 
@@ -115,14 +133,18 @@ export function createDrawingRenderer({ graphicsDevice = null } = {}) {
 
   return Object.freeze({
     draw,
-    // Releases the render contexts of the renderers that the renderer made.
+    // Settles after the draws at the depths that this drawing renderer drew
+    // at, and releases the render contexts of the paint renderers of its own
+    // list.
     async close() {
       if (closed) return;
       closed = true;
       drawn.clear();
-      for (const at of depths.splice(0)) {
+      for (const depth of used) {
+        const at = depths[depth];
+        if (at === undefined) continue;
         await at.turn;
-        await (await at.renderer).release();
+        if (ownsDepths) await (await at.renderer).release();
       }
     },
   });

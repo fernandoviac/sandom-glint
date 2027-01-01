@@ -1,6 +1,6 @@
 # Glint frame streams
 
-**Status:** NORMATIVE for format version 16. This document is part of
+**Status:** NORMATIVE for format version 17. This document is part of
 [the Glint stream format specification](specification.md). It defines the
 bytes of the six streams of a frame, and the rules that make a frame
 valid.
@@ -901,7 +901,10 @@ length must be a multiple of 8 and at least 8.
   references has a stream 2 of 8 bytes.
 - Every scroll reference of stream 0 must be less than the number of
   entries.
-- A frame that only scrolls changes only this stream.
+- A frame that only scrolls changes only this stream, when the server
+  sends the same draws as before. A server that leaves out draws outside
+  the viewport ("Streams" in [the specification](specification.md)) also
+  changes the other streams when the scroll brings draws near.
 
 ## Stream 3: gradient stops
 

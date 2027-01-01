@@ -409,6 +409,18 @@
       }
     },
     {
+      "clip": "image-files",
+      "time": 0,
+      "file": "image-files/0.png",
+      "width": 338,
+      "height": 174,
+      "tolerance": {
+        "channel": 2,
+        "pixels": 500,
+        "maximum": 64
+      }
+    },
+    {
       "clip": "image-kinds",
       "time": 0,
       "file": "image-kinds/0.png",

@@ -20,7 +20,7 @@ import { readClip } from "./glint-clips.js";
 import { decodeStreams, IMAGE_KIND_SPACES, PATH_KIND_SPACES, readRecordTables, StreamError } from "./glint-streams.js";
 import { f32Steps, pathBounds } from "./glint-path-bounds.js";
 
-export const FORMAT_VERSION = 16;
+export const FORMAT_VERSION = 17;
 
 export const KINDS = new Map([
   [1, "Hello"], [2, "Configuration"], [3, "Font"], [4, "Image"], [5, "Image release"], [6, "Path"],
@@ -110,7 +110,15 @@ const IMAGE_RELEASE_BODY = 5;
 // largest value]. The image of a Canvas data message has the same fields
 // at its header byte, 6 bytes earlier.
 const IMAGE_ENUMERATIONS = [
-  ["channelLayout", 18, 3], ["sampleType", 19, 3], ["alphaMode", 21, 2], ["transferFunction", 22, 6], ["primaries", 23, 6],
+  ["channelLayout", 18, 3], ["sampleType", 19, 4], ["alphaMode", 21, 2], ["transferFunction", 22, 6], ["primaries", 23, 6],
+];
+// The sample type of a payload that is an image file (docs/resources.md,
+// "Image files"), and the first bytes of the files that a message carries.
+const SAMPLE_IMAGE_FILE = 4;
+const IMAGE_FILES = [
+  ["jpeg", (file) => file[0] === 0xFF && file[1] === 0xD8 && file[2] === 0xFF],
+  ["png", (file) => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A].every((byte, index) => file[index] === byte)],
+  ["webp", (file) => new TextDecoder().decode(file.subarray(0, 4)) === "RIFF" && new TextDecoder().decode(file.subarray(8, 12)) === "WEBP"],
 ];
 const CHANNELS = [1, 2, 3, 4];
 const SAMPLE_BYTES = [1, 2, 2, 4];
@@ -601,6 +609,10 @@ function readCanvasPayload(payload, kind, offset, held, records) {
       if (value > largest) throw layout(at - CANVAS_IMAGE_SHIFT, `${field} ${value}, outside 0 to ${largest}`);
       fields[field] = value;
     }
+    if (fields.sampleType === SAMPLE_IMAGE_FILE) {
+      fields.file = imageFileOf(payload.subarray(CANVAS_IMAGE_HEADER), (detail) => new RangeError(`${where} ${detail} (error 36)`));
+      return fields;
+    }
     const sampleBytes = SAMPLE_BYTES[fields.sampleType];
     if (stride < width * CHANNELS[fields.channelLayout] * sampleBytes || stride % sampleBytes !== 0) {
       throw layout(8, `a row stride of ${stride} for ${width} pixels of ${CHANNELS[fields.channelLayout]} samples of ${sampleBytes} bytes`);
@@ -733,7 +745,7 @@ function checkResourceMessages(message, offset, resourceCount) {
 }
 
 // An index of an Image, Image release, Path or Canvas message must name a
-// kind of format 16 and lie in the index space of that kind (error 23).
+// kind of format 17 and lie in the index space of that kind (error 23).
 function checkIndex(index, kind, spaces, where, kindName) {
   if (kind >= spaces.length) {
     throw new RangeError(`${where} has ${kindName} ${kind}; format ${FORMAT_VERSION} has the ${kindName}s 0 to ${spaces.length - 1} (error 23)`);
@@ -819,6 +831,13 @@ function readFont(body, view, offset, font, canvasData = null) {
   return fields;
 }
 
+// The file format of the image file `bytes` and its length.
+function imageFileOf(bytes, refuse) {
+  const format = IMAGE_FILES.find(([, starts]) => bytes.length > 12 && starts(bytes));
+  if (format === undefined) throw refuse(`carries ${bytes.length} bytes that are not a JPEG, PNG or WebP file`);
+  return { format: format[0], length: bytes.length };
+}
+
 // The header fields of an Image message body (docs/resources.md, "Image").
 // With `payload`, the pixel bytes are exactly `row stride × height`.
 function readImage(body, view, offset, payload) {
@@ -849,6 +868,10 @@ function readImage(body, view, offset, payload) {
   fields.gamma = view.getFloat64(24 + shift, true);
   fields.referenceWhite = view.getFloat64(32 + shift, true);
   fields.canvasToneMapping = body[40 + shift];
+  if (fields.sampleType === SAMPLE_IMAGE_FILE) {
+    if (payload) fields.file = imageFileOf(body.subarray(IMAGE_FIXED + shift), (detail) => new RangeError(`The Image message at byte ${offset} ${detail} (error 22)`));
+    return fields;
+  }
   if (payload && body.length - IMAGE_FIXED - shift !== fields.rowStride * fields.height) {
     throw new RangeError(`The Image message at byte ${offset} has ${body.length - IMAGE_FIXED - shift} pixel bytes; ${fields.height} rows of ${fields.rowStride} bytes take ${fields.rowStride * fields.height} (error 3)`);
   }

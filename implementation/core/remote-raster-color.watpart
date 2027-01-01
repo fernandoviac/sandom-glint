@@ -7,8 +7,8 @@
   ;; frame draws, before the frame: the slot record, its program, and the
   ;; path slots (font, glyph, box) that the program's fills and masks clip
   ;; with. The connection numbers the cache slots and the path slots in the
-  ;; order of first use; the client installs connection slot n at its
-  ;; engine slot n and draws each path slot's outline from the glyph data
+  ;; order of first use; the client installs connection slot n at slot n
+  ;; of its tables and draws each path slot's outline from the glyph data
   ;; of its font file, which the Glyphs messages carry. The client never
   ;; reads a COLR, CPAL, sbix, CBDT, CBLC or SVG table.
 
@@ -286,41 +286,113 @@
         (i32.add (local.get $length) (i32.const 8)) (local.get $depth)))))
     (i32.const 1))
 
-  ;; Client: releases the cache slots and path slots that the connection
-  ;; installed (engine slots 0 to its counts): each slot's program copy and
-  ;; the references of its gradient stop sets go, its record is zero, the engine's counts return to 0 when the
-  ;; connection's slots were the last, and the slot epoch grows
+  ;; The color glyph tables of the engine: its cache slots and its path
+  ;; slots, each with their count, their capacity, and their index with its
+  ;; capacity. The engine has one set of them, in globals. An engine can
+  ;; have more than one client, such as two players of one page, and each
+  ;; connection numbers its slots from 0. So each client has a set of its
+  ;; own ($remoteRasterColorTables), and the engine's own set, of the glyphs
+  ;; that its own text registered, waits in $rrcEngineTables meanwhile.
+  ;; $rrcShownTables is the set that the globals hold: the set of the client
+  ;; whose frame draws, from its decode on. An install or a release puts the
+  ;; set of its client there and the shown set back, in one call, so it
+  ;; changes nothing for a frame of another client that draws at that time.
+  (global $rrcShownTables (mut i32) (i32.const 0))
+  (global $rrcEngineTables (mut i32) (i32.const 0))
+
+  ;; Puts the set at $next in the globals, and the set there back in its
+  ;; place. Returns the place of the set that was there.
+  (func $rrcTablesSwap (param $next i32) (result i32)
+    (local $shown i32)
+    (if (i32.eqz (global.get $rrcEngineTables))
+      (then
+        (global.set $rrcEngineTables (call $renderer_engine_cgAllocate (i32.const 40)))
+        (global.set $rrcShownTables (global.get $rrcEngineTables))))
+    (local.set $shown (global.get $rrcShownTables))
+    (if (i32.eq (local.get $shown) (local.get $next)) (then (return (local.get $shown))))
+    (i32.store (local.get $shown) (global.get $renderer_engine_ccSlots))
+    (i32.store offset=4 (local.get $shown) (global.get $renderer_engine_ccSlotCount))
+    (i32.store offset=8 (local.get $shown) (global.get $renderer_engine_ccSlotCapacity))
+    (i32.store offset=12 (local.get $shown) (global.get $renderer_engine_ccSlotTable))
+    (i32.store offset=16 (local.get $shown) (global.get $renderer_engine_ccSlotTableCapacity))
+    (i32.store offset=20 (local.get $shown) (global.get $renderer_engine_cgPathSlots))
+    (i32.store offset=24 (local.get $shown) (global.get $renderer_engine_cgPathCount))
+    (i32.store offset=28 (local.get $shown) (global.get $renderer_engine_cgPathSlotCapacity))
+    (i32.store offset=32 (local.get $shown) (global.get $renderer_engine_cgPathTable))
+    (i32.store offset=36 (local.get $shown) (global.get $renderer_engine_cgPathTableCapacity))
+    (global.set $renderer_engine_ccSlots (i32.load (local.get $next)))
+    (global.set $renderer_engine_ccSlotCount (i32.load offset=4 (local.get $next)))
+    (global.set $renderer_engine_ccSlotCapacity (i32.load offset=8 (local.get $next)))
+    (global.set $renderer_engine_ccSlotTable (i32.load offset=12 (local.get $next)))
+    (global.set $renderer_engine_ccSlotTableCapacity (i32.load offset=16 (local.get $next)))
+    (global.set $renderer_engine_cgPathSlots (i32.load offset=20 (local.get $next)))
+    (global.set $renderer_engine_cgPathCount (i32.load offset=24 (local.get $next)))
+    (global.set $renderer_engine_cgPathSlotCapacity (i32.load offset=28 (local.get $next)))
+    (global.set $renderer_engine_cgPathTable (i32.load offset=32 (local.get $next)))
+    (global.set $renderer_engine_cgPathTableCapacity (i32.load offset=36 (local.get $next)))
+    (global.set $rrcShownTables (local.get $next))
+    (local.get $shown))
+
+  ;; Client: the engine draws with the tables of $state from here on. When
+  ;; the slots name other glyphs than before, the slot epoch grows
   ;; ($renderer_engine_colorGlyphSlotsChanged), so the GPU color layouts
-  ;; place and draw the slots of the next connection again.
+  ;; place and draw them again.
+  (func $rrcTablesShow (param $state i32)
+    (local $next i32) (local $previous i32)
+    (local.set $next (i32.add (local.get $state) (global.get $remoteRasterColorTables)))
+    (local.set $previous (call $rrcTablesSwap (local.get $next)))
+    (if (i32.eq (local.get $previous) (local.get $next)) (then (return)))
+    (if (i32.or
+          (i32.or (i32.load offset=4 (local.get $previous)) (i32.load offset=24 (local.get $previous)))
+          (i32.or (global.get $renderer_engine_ccSlotCount) (global.get $renderer_engine_cgPathCount)))
+      (then (call $renderer_engine_colorGlyphSlotsChanged))))
+
+  ;; Client: releases the color glyph tables of the connection, with the
+  ;; cache slots and path slots that it installed (slots 0 to its counts):
+  ;; each slot's program copy and the references of its gradient stop sets.
+  ;; When the engine drew with these tables, it has its own again, and the
+  ;; slot epoch grows ($renderer_engine_colorGlyphSlotsChanged), so the GPU
+  ;; color layouts place and draw the slots of the next connection again.
   (func $remoteRasterColorGlyphsRelease (param $state i32)
-    (local $slots i32) (local $paths i32) (local $slot i32) (local $record i32)
+    (local $slots i32) (local $paths i32) (local $slot i32) (local $record i32) (local $tables i32) (local $shown i32)
     (local.set $slots (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount))))
     (local.set $paths (i32.load (i32.add (local.get $state) (global.get $remoteRasterColorPathCount))))
-    (if (i32.eqz (i32.or (local.get $slots) (local.get $paths))) (then (return)))
+    (local.set $tables (i32.add (local.get $state) (global.get $remoteRasterColorTables)))
+    (local.set $shown (call $rrcTablesSwap (local.get $tables)))
     (block $slotsDone (loop $cacheSlots
       (br_if $slotsDone (i32.ge_u (local.get $slot) (local.get $slots)))
       (local.set $record (call $renderer_engine_ccSlotRecord (local.get $slot)))
       (call $renderer_engine_cgProgramReleaseStops (i32.load offset=32 (local.get $record)))
       (call $free (i32.load offset=32 (local.get $record)))
-      (memory.fill (local.get $record) (i32.const 0) (i32.const 64))
       (local.set $slot (i32.add (local.get $slot) (i32.const 1)))
       (br $cacheSlots)))
-    (if (i32.eq (global.get $renderer_engine_ccSlotCount) (local.get $slots))
-      (then (global.set $renderer_engine_ccSlotCount (i32.const 0))))
-    (if (local.get $paths)
-      (then (memory.fill (global.get $renderer_engine_cgPathSlots) (i32.const 0) (i32.mul (local.get $paths) (i32.const 24)))))
-    (if (i32.eq (global.get $renderer_engine_cgPathCount) (local.get $paths))
-      (then (global.set $renderer_engine_cgPathCount (i32.const 0))))
+    (drop (call $rrcTablesSwap (select (global.get $rrcEngineTables) (local.get $shown)
+      (i32.eq (local.get $shown) (local.get $tables)))))
+    (call $free (i32.load (local.get $tables)))
+    (call $free (i32.load offset=12 (local.get $tables)))
+    (call $free (i32.load offset=20 (local.get $tables)))
+    (call $free (i32.load offset=32 (local.get $tables)))
+    (memory.fill (local.get $tables) (i32.const 0) (i32.const 40))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorSlotCount)) (i32.const 0))
     (i32.store (i32.add (local.get $state) (global.get $remoteRasterColorPathCount)) (i32.const 0))
-    (call $renderer_engine_colorGlyphSlotsChanged))
+    (if (i32.and (i32.eq (local.get $shown) (local.get $tables)) (i32.ne (i32.or (local.get $slots) (local.get $paths)) (i32.const 0)))
+      (then (call $renderer_engine_colorGlyphSlotsChanged))))
 
   ;; Client: installs the received Color glyph message: the path slots of
   ;; its rows, then the cache slot with a copy of its program. The message
   ;; installs the next cache slot of the connection, and each row the next
-  ;; path slot; connection slot n is engine slot n. Returns 1, or -1:
-  ;; error 20 (offset the capacity, value the slot) past the capacity.
+  ;; path slot; connection slot n is slot n of the client's tables. Returns
+  ;; 1, or -1: error 20 (offset the capacity, value the slot) past the
+  ;; capacity.
   (func $remoteRasterInstallColorGlyph (param $state i32) (result i32)
+    (local $shown i32) (local $result i32)
+    (local.set $shown (call $rrcTablesSwap (i32.add (local.get $state) (global.get $remoteRasterColorTables))))
+    (local.set $result (call $rrcInstallColorGlyph (local.get $state)))
+    (drop (call $rrcTablesSwap (local.get $shown)))
+    (local.get $result))
+
+  ;; $remoteRasterInstallColorGlyph with the client's tables in the engine.
+  (func $rrcInstallColorGlyph (param $state i32) (result i32)
     (local $slot i32) (local $font i32) (local $rows i32) (local $payload i32) (local $at i32) (local $end i32)
     (local $index i32) (local $path i32) (local $pathFont i32) (local $record i32) (local $program i32) (local $length i32)
     (local $buffer i32) (local $capacity i32) (local $cursor i32) (local $stop i32) (local $count i32) (local $textColor i32)

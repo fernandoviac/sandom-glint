@@ -10,7 +10,7 @@
 
   (global $REMOTE_RASTER_KIND_CANVAS_DATA i32 (i32.const 18)) (; host ;)
   (global $REMOTE_RASTER_KIND_CANVAS i32 (i32.const 19)) (; host ;)
-  ;; A Canvas data message whose data kind or payload layout format 16 does
+  ;; A Canvas data message whose data kind or payload layout format 17 does
   ;; not have, and a name of data that the client does not hold.
   (global $REMOTE_RASTER_ERROR_CANVAS_LAYOUT i32 (i32.const 36)) (; host ;)
   (global $REMOTE_RASTER_ERROR_CANVAS_NAME i32 (i32.const 37)) (; host ;)
@@ -104,7 +104,7 @@
   ;; identity, with room for a payload of $length bytes. The host writes
   ;; the payload at the returned address, compresses it and finishes the
   ;; message; the ledger then holds the identity. Returns 0 with error 12
-  ;; for a data kind that format 16 does not have, or error 9.
+  ;; for a data kind that format 17 does not have, or error 9.
   (func (export "remote_raster_canvas_data") (param $state i32) (param $kind i32) (param $length i32) (result i32)
     (local $header i32) (local $at i32)
     (if (i32.gt_u (local.get $kind) (global.get $REMOTE_RASTER_CANVAS_DRAWING))
@@ -206,7 +206,7 @@
     (if (i32.eqz (local.get $height)) (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 4) (i32.const 0)))))
     (if (i32.gt_u (local.get $layout) (i32.const 3))
       (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 12) (local.get $layout)))))
-    (if (i32.gt_u (local.get $sample) (i32.const 3))
+    (if (i32.gt_u (local.get $sample) (global.get $REMOTE_RASTER_SAMPLE_IMAGE_FILE))
       (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 13) (local.get $sample)))))
     (if (i32.gt_u (i32.load8_u offset=15 (local.get $at)) (i32.const 2))
       (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 15) (i32.load8_u offset=15 (local.get $at))))))
@@ -214,6 +214,13 @@
       (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 16) (i32.load8_u offset=16 (local.get $at))))))
     (if (i32.gt_u (i32.load8_u offset=17 (local.get $at)) (i32.const 6))
       (then (return (call $remoteRasterCanvasLayout (local.get $state) (i32.const 17) (i32.load8_u offset=17 (local.get $at))))))
+    ;; An image file: the bytes after the header, at least one. The host
+    ;; decodes them.
+    (if (i32.eq (local.get $sample) (global.get $REMOTE_RASTER_SAMPLE_IMAGE_FILE))
+      (then
+        (if (i32.eq (local.get $length) (global.get $REMOTE_RASTER_CANVAS_IMAGE_HEADER))
+          (then (return (call $remoteRasterCanvasLayout (local.get $state) (global.get $REMOTE_RASTER_CANVAS_IMAGE_HEADER) (local.get $length)))))
+        (return (i32.const 1))))
     ;; Sample bytes: uint8 1, uint16 2, float16 2, float32 4.
     (local.set $sampleBytes (select (i32.const 1) (select (i32.const 2) (i32.const 4) (i32.lt_u (local.get $sample) (i32.const 3)))
       (i32.eqz (local.get $sample))))

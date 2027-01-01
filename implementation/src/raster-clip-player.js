@@ -36,6 +36,10 @@ const FRAME_KINDS = new Set([glintConstant("REMOTE_RASTER_KIND_KEYFRAME"), glint
 const SEGMENT_END_MODES = new Map(["stop", "loop", "continue"].map((name) =>
   [name, glintConstant(`REMOTE_RASTER_CLIP_SEGMENT_END_${name.toUpperCase()}`)]));
 
+// The paint renderers that draw the document drawings of the clips of each
+// caller's `renderer` (createDrawingRenderer's `depths`).
+const drawingDepths = new WeakMap();
+
 // Opens the clip `bytes` and draws its first frame. `onFrame(result,
 // { time, sequence, configuration })` receives each drawn frame: the
 // render() result (pixels or a GPU texture, by `readback`), its
@@ -57,7 +61,8 @@ const SEGMENT_END_MODES = new Map(["stop", "loop", "continue"].map((name) =>
 // leaves it open at close. Each connection's client releases the fonts,
 // images and color glyph slots it installed when the connection closes
 // (at close, and at each seek), so the renderer returns to the same
-// resourceCounts() after each clip. Without it, the player makes a renderer
+// resourceCounts() after each clip. The paint renderers that draw the clips'
+// document drawings stay with it too. Without it, the player makes a renderer
 // of its own and releases it at close.
 export async function openGlintClip(bytes, {
   onFrame,
@@ -83,7 +88,10 @@ export async function openGlintClip(bytes, {
   renderer ??= await createPaintRenderer({ graphicsDevice });
   // The document drawings of every connection of the clip: a seek draws a
   // drawing that an earlier connection drew without drawing it again.
-  const drawings = createDrawingRenderer({ graphicsDevice });
+  // A caller's renderer keeps the paint renderers of the drawings from clip
+  // to clip.
+  if (!ownsRenderer && !drawingDepths.has(renderer)) drawingDepths.set(renderer, []);
+  const drawings = createDrawingRenderer({ graphicsDevice, depths: ownsRenderer ? null : drawingDepths.get(renderer) });
   const release = async () => {
     await drawings.close();
     if (ownsRenderer) await renderer.release();

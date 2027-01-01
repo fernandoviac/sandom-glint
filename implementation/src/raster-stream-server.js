@@ -37,6 +37,7 @@
 import { paintEnumValue } from "sandom/paint";
 import { glintConstant } from "./glint-constants.js";
 import { createCanvasData } from "./raster-canvas.js";
+import { carriedImageFile, SAMPLE_IMAGE_FILE } from "./raster-image-file.js";
 import { remoteRasterError } from "./raster-stream-error.js";
 import { readInputRecord, writeDocumentStateRecord } from "./raster-records.js";
 
@@ -71,6 +72,12 @@ const COMPRESS = new Map([
 ]);
 // The codec bits that this host compresses: the core chooses among them.
 const WRITTEN = [...COMPRESS.keys()].reduce((bits, codec) => bits | codec, 0);
+const CAPACITY = glintConstant("REMOTE_RASTER_ERROR_CAPACITY");
+// The streams that the core writes again without the draws far from the
+// viewport: the commands, the glyphs and the resource requests.
+const CULLED_STREAMS = [0, 1, 5];
+// The streams that this choice reads: those, and the scroll table.
+const CULL_INPUTS = [0, 1, 2, 5];
 const ENTRY = Object.freeze(Object.fromEntries(["DECODED", "GLYPH_BITMAP", "CANVAS", "CLIENT_DRAWN", "NO_RASTER", "CANVAS_COMMANDS"]
   .map((name) => [name, glintConstant(`REMOTE_RASTER_ENTRY_${name}`)])));
 
@@ -144,26 +151,65 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
     return client;
   }
 
+  // The images that the command stream at `address` draws. The frame's
+  // image map holds every image of the runtime, the canvases of other
+  // documents included; the commands name the images that the frame draws.
+  // The client prepares the raster plan.
+  function drawnImages([address, length]) {
+    const count = core.exports.frame_command_image_resources(address, length);
+    if (count === -2) throw new RangeError(`The frame's ${length} command bytes hold an unknown or truncated command`);
+    if (count < 0) throw new RangeError(`The frame's ${length} command bytes: the list of drawn image resources could not grow`);
+    return Array.from({ length: count }, (_, ordinal) => core.exports.raster_plan_image_resource(ordinal) >>> 0);
+  }
+
+  // Drops the draws far from the visible rectangle `visible` from
+  // `streams`. Returns 1 when it dropped a draw, else 0.
+  function cull(streams, visible) {
+    for (const stream of CULL_INPUTS) {
+      const target = core.exports.remote_raster_cull_input(stream, streams[stream].length);
+      if (target === 0) throw new RangeError(`The Glint core could not allocate ${streams[stream].length} bytes for the ${STREAMS[stream]} of a frame`);
+      memory().set(streams[stream], target);
+    }
+    const culled = core.exports.remote_raster_cull(visible.x, visible.y, visible.width, visible.height);
+    if (culled < 0) throw new RangeError(`The Glint core could not allocate the part near the viewport of a frame with ${streams[0].length} command bytes and ${streams[1].length} glyph bytes`);
+    if (culled === 1) {
+      for (const stream of CULLED_STREAMS) {
+        const at = core.exports.remote_raster_culled_pointer(stream);
+        streams[stream] = memory().slice(at, at + core.exports.remote_raster_culled_length(stream));
+      }
+    }
+    return culled;
+  }
+
   // The copy of `frame` that the writer sends: its six streams, its
   // configuration, and each image that its plan draws as [image index,
   // entry, Canvas data item or null]. A 2D canvas is its command list as
   // the frame drew it; a canvas with a side of 0 draws nothing. An SVG
   // image is its drawing (`frame.drawings`, which the recorder returned
   // for the image's drawing frame).
+  //
+  // The core drops the draws far from the viewport
+  // (core/remote-raster-cull.watpart): `hidden` is the images that only
+  // those draw, as [image index, entry kind]. A document drawing keeps each
+  // draw: its frame shows the whole image.
   function capture(frame) {
     // The commands' address is read before any copy: an allocation can
     // grow the memory and detach the frame's views.
-    const commands = frame.commands.byteOffset;
+    const commands = [frame.commands.byteOffset, frame.commands.byteLength];
     const streams = STREAMS.map((name) => frame[name].slice());
-    // The frame's image map holds every image of the runtime, the canvases
-    // of other documents included; the frame's commands name the images
-    // that it draws. The client prepares the raster plan.
-    const drawnCount = core.exports.frame_command_image_resources(commands, frame.commands.byteLength);
-    if (drawnCount === -2) throw new RangeError(`The frame's ${frame.commands.byteLength} command bytes hold an unknown or truncated command`);
-    if (drawnCount < 0) throw new RangeError(`The frame's ${frame.commands.byteLength} command bytes: the list of drawn image resources could not grow`);
+    const culled = nested ? 0 : cull(streams, frame.configuration.visibleRectangle);
+    const imageIndices = drawnImages(culled === 1 ? [core.exports.remote_raster_culled_pointer(0), streams[0].length] : commands);
+    const hidden = [];
+    if (culled === 1) {
+      const kept = new Set(imageIndices);
+      for (const imageIndex of drawnImages(commands)) {
+        const entry = frame.images.get(imageIndex);
+        if (kept.has(imageIndex) || entry === undefined || core.exports.remote_raster_image_client_drawn(imageIndex) === 1) continue;
+        hidden.push([imageIndex, frame.drawings.has(imageIndex) ? ENTRY.CANVAS_COMMANDS : entryKind(entry, null)]);
+      }
+    }
     const images = [];
-    for (let ordinal = 0; ordinal < drawnCount; ordinal++) {
-      const imageIndex = core.exports.raster_plan_image_resource(ordinal) >>> 0;
+    for (const imageIndex of imageIndices) {
       if (core.exports.remote_raster_image_client_drawn(imageIndex) === 1) continue;
       const entry = frame.images.get(imageIndex);
       if (entry === undefined) throw new Error(`The raster plan draws image ${imageIndex}, which the frame's image map lacks`);
@@ -184,7 +230,7 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
       }
       images.push([imageIndex, entry, null]);
     }
-    return { streams, configuration: frame.configuration, images };
+    return { streams, configuration: frame.configuration, images, hidden };
   }
 
   // Copies the streams of `captured` into `client`'s endpoint as its
@@ -201,7 +247,13 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
   // Sends `client` the resources of `captured`, then its frame.
   function sendFrame(client, captured) {
     sendResources(client, captured);
-    const kind = client.check(core.exports.remote_raster_frame_encode(client.state), "frame encode");
+    const kind = core.exports.remote_raster_frame_encode(client.state);
+    if (kind < 0) {
+      const tooLong = core.exports.remote_raster_error_code(client.state) === CAPACITY;
+      throw remoteRasterError(core.exports, client.state, tooLong
+        ? "frame encode: the frame has more letters near the viewport than a client can hold (161,319); letters in an element with a filter all count"
+        : "frame encode");
+    }
     if (kind !== KIND.KEYFRAME && kind !== KIND.DELTA) throw new Error(`remote_raster_frame_encode wrote message kind ${kind}`);
     client.send(client.finish("frame"));
     return kind;
@@ -209,7 +261,7 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
 
   // The core's ledger selects each resource the client lacks; this host
   // supplies the image pixels, which only it holds.
-  function sendResources(client, { configuration, images }) {
+  function sendResources(client, { configuration, images, hidden }) {
     const { state, check } = client;
     const background = configuration.background;
     const visible = configuration.visibleRectangle;
@@ -255,6 +307,8 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
         else sendCanvas(client, imageIndex, item);
       }
     }
+    // The client keeps the images that a scroll can show again.
+    for (const [imageIndex, kind] of hidden) core.exports.remote_raster_image_retain(state, imageIndex, kind);
     // The color picker planes that the frame paints, rasterized by the core.
     while (check(core.exports.remote_raster_next_plane(state) + 1, "plane image") > 0) client.send(client.finish("image"));
     for (let length; (length = core.exports.remote_raster_next_release(state)) !== -1;) {
@@ -297,6 +351,15 @@ function createFrameWriter(core, canvasData, tokenOf, nested = false) {
     const descriptor = entry.descriptor;
     if (descriptor === undefined) {
       throw new Error(`Image ${imageIndex} of kind ${entry.kind} has no pixel descriptor that a remote raster client can draw`);
+    }
+    const file = carriedImageFile(entry);
+    if (file !== null) {
+      const target = client.check(core.exports.remote_raster_image(client.state, imageIndex, IMAGE_KIND.decoded,
+        entry.contentsOpaque === true ? 1 : 0, 0, 0, 0, 0, 0, descriptor.width, descriptor.height, 0,
+        0, SAMPLE_IMAGE_FILE, 0, 0, 0, 0, 0, 0, 0, file.byteLength), "image input");
+      memory().set(file, target);
+      client.send(client.finish("image"));
+      return;
     }
     const pixels = new Uint8Array(descriptor.pixels.buffer, descriptor.pixels.byteOffset, descriptor.pixels.byteLength);
     const encoding = descriptor.colorEncoding;

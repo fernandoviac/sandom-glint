@@ -141,15 +141,15 @@
   ;;   (u32 at 20): in the base frame's stream for a copy, in the Delta's
   ;;   payload for an insert.
   (global $GLINT_INSPECT_ROW_SIZE i32 (i32.const 32))
-  (global $GLINT_INSPECT_ROW_RECORD i32 (i32.const 1))
-  (global $GLINT_INSPECT_ROW_MEMBER i32 (i32.const 2))
-  (global $GLINT_INSPECT_ROW_REFERENCE i32 (i32.const 3))
-  (global $GLINT_INSPECT_ROW_OPERATION i32 (i32.const 4))
+  (global $GLINT_INSPECT_ROW_RECORD i32 (i32.const 1)) (; host ;)
+  (global $GLINT_INSPECT_ROW_MEMBER i32 (i32.const 2)) (; host ;)
+  (global $GLINT_INSPECT_ROW_REFERENCE i32 (i32.const 3)) (; host ;)
+  (global $GLINT_INSPECT_ROW_OPERATION i32 (i32.const 4)) (; host ;)
   ;; The origin of a record: the message of its frame sent each of its
   ;; bytes (a Keyframe, or the inserts of a Delta), the Delta copied each
   ;; byte from the base frame, or both.
-  (global $GLINT_INSPECT_ORIGIN_SENT i32 (i32.const 1))
-  (global $GLINT_INSPECT_ORIGIN_COPIED i32 (i32.const 2))
+  (global $GLINT_INSPECT_ORIGIN_SENT i32 (i32.const 1)) (; host ;)
+  (global $GLINT_INSPECT_ORIGIN_COPIED i32 (i32.const 2)) (; host ;)
   (global $GLINT_INSPECT_ORIGIN_MIXED i32 (i32.const 3))
   ;; The kinds of an operation of a Delta.
   (global $GLINT_INSPECT_OPERATION_COPY i32 (i32.const 1))
@@ -160,8 +160,8 @@
   (global $glintInspectOperationSize i32 (i32.const 16))
   ;; The spaces of a reference.
   (global $GLINT_INSPECT_SPACE_FONT i32 (i32.const 1))
-  (global $GLINT_INSPECT_SPACE_IMAGE i32 (i32.const 2))
-  (global $GLINT_INSPECT_SPACE_PATH i32 (i32.const 3))
+  (global $GLINT_INSPECT_SPACE_IMAGE i32 (i32.const 2)) (; host ;)
+  (global $GLINT_INSPECT_SPACE_PATH i32 (i32.const 3)) (; host ;)
   (global $GLINT_INSPECT_SPACE_COLOR_GLYPH i32 (i32.const 4))
   (global $GLINT_INSPECT_SPACE_VARIATION i32 (i32.const 5))
   (global $GLINT_INSPECT_SPACE_SCROLL_ENTRY i32 (i32.const 6))
@@ -669,7 +669,7 @@
     (i32.const 1))
 
   ;; Writes the rows of the frame that the client endpoint $state received
-  ;; last, in its streams of format 16: the commands with their segments,
+  ;; last, in its streams of format 17: the commands with their segments,
   ;; entries and extensions, then the records of streams 1 to 5, each with
   ;; its origin and the references it makes, then the operations of a
   ;; Delta. The sources of the references are the

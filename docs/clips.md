@@ -1,7 +1,7 @@
 # Glint clips
 
 **Status:** NORMATIVE for clip format version 2, which holds the messages
-of Glint format version 16 ([the specification](specification.md)).
+of Glint format version 17 ([the specification](specification.md)).
 
 A clip is the paint of a document over time, kept in a file or in bytes in
 memory. It holds the Glint messages that a server sends one client, and the
@@ -80,7 +80,7 @@ value.
 
 The clip format is not yet declared stable. Until it is, a reader reads
 only the current version: clip format version 2, which holds the messages
-of Glint format version 16.
+of Glint format version 17.
 
 - A clip of another clip format version, or with messages of another
   Glint format version, fails with error 24. The error names the version
@@ -110,12 +110,14 @@ of Glint format version 16.
   document to the Configuration ("Configuration (2)" in
   [the resources](resources.md)): a clip of version 12 does not say which
   page each frame shows.
-- A clip of Glint format version 13, 14 or 15 is not a clip of version 16.
+- A clip of Glint format version 13, 14, 15 or 16 is not a clip of version 17.
   A store of recordings rejects it with error 24. Versions 14 to 16 change
   the Hello and the messages of a shared session, which a clip does not
-  hold: every message of such a clip is a message of version 16 with the
-  same bytes, so a migration writes 16 at the Glint format version and
-  keeps every other byte.
+  hold. Version 17 adds the image files ("Image files" in
+  [the resources](resources.md)). Every message of such a clip is a
+  message of version 17 with the same bytes, so a migration writes 17 at
+  the Glint format version and keeps every other byte. The images of the
+  clip stay pixels; a new recording from its source holds their files.
 - A clip of clip format version 1 is not a clip of version 2. Version 2
   lets the duration end after the last frame, so that the last frame of a
   loop shows for its full time; in version 1 the duration is the time of
@@ -546,7 +548,7 @@ offset is a byte offset in the clip unless the table names another.
 
 | Code | Name | Offset | Value |
 | --- | --- | --- | --- |
-| 24 | Not a clip of version 2 with messages of format 16 | the offset of the header field in the clip | the field: a signature byte, the body length, a version or the codec. At a version field (offset 10 or 14), the reader also names the one version that it reads ("Versions") |
+| 24 | Not a clip of version 2 with messages of format 17 | the offset of the header field in the clip | the field: a signature byte, the body length, a version or the codec. At a version field (offset 10 or 14), the reader also names the one version that it reads ("Versions") |
 | 25 | Unknown record kind | the offset of the record | the kind |
 | 26 | A record out of the order of a clip | the offset of the record; for a writer, the length of the clip written so far | the record kind, or the message kind for a message that a record cannot hold; 0 for a clip without a frame or a frame without a server message; 5 for a Segment record before a Delta, or a second segment before one frame |
 | 27 | A presentation time that is not after the time of the frame before it, or a first time that is not 0; for a writer, a time or a keyframe interval that is not a whole number of microseconds | the offset of the Frame record | the presentation time in milliseconds |

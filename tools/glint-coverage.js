@@ -28,6 +28,8 @@ const FILTER_KINDS = [[1, "matrix"], [2, "blur"], [3, "drop shadow"], [4, "flood
   [8, "composite"], [9, "blend"], [10, "morphology"], [11, "color space"], [12, "clip"], [13, "source"]];
 const CHANNEL_LAYOUTS = names(["gray", "gray-alpha", "rgb", "rgba"]);
 const SAMPLE_TYPES = names(["uint8", "uint16", "float16", "float32"]);
+// The formats of an image file, by the names that tools/inspect.js gives.
+const FILE_FORMATS = ["jpeg", "png", "webp"];
 const ALPHA_MODES = names(["opaque", "straight", "premultiplied"]);
 const TRANSFERS = names(["srgb", "linear", "gamma", "pq", "hlg", "rec2020", "prophoto-rgb"]);
 const PRIMARIES = names(["srgb", "display-p3", "rec2020", "a98-rgb", "prophoto-rgb", "xyz-d50", "xyz-d65"]);
@@ -52,9 +54,9 @@ const ERRORS = [
   [20, "a color glyph slot outside the capacity, or a program that breaks a rule"],
   [21, "a stream that breaks its record rules before the plan"], [22, "an Image enumeration value outside its table"],
   [23, "an Image, Image release, Path or Canvas kind or index outside its space"],
-  [36, "a Canvas data kind or payload layout that format 16 does not have"],
+  [36, "a Canvas data kind or payload layout that format 17 does not have"],
   [37, "a Canvas data payload whose SHA-256 differs from its identity, or a name of data that the client does not hold"],
-  [24, "not a clip of version 2 with messages of format 16"], [25, "an unknown record kind"], [26, "a record out of the order of a clip"],
+  [24, "not a clip of version 2 with messages of format 17"], [25, "an unknown record kind"], [26, "a record out of the order of a clip"],
   [27, "a presentation time out of order"], [28, "a sequence, base or command revision out of order"],
   [29, "a record that ends after the clip"], [30, "a resource count that differs from the Resource records"],
   [31, "an Index that differs from the records"], [32, "a seek in a clip without an Index"], [33, "a segment name that breaks its rule"],
@@ -142,6 +144,7 @@ export const SECTIONS = [
       ["An Image message with contents opaque 1", "image opaque"],
       ...each(CHANNEL_LAYOUTS, (name) => `Channel layout ${name}`, (value) => `image layout ${value}`),
       ...each(SAMPLE_TYPES, (name) => `Sample type ${name}`, (value) => `image sample ${value}`),
+      ...FILE_FORMATS.map((name) => [`An image file (sample type 4): ${name}`, `image file ${name}`]),
       ...each(ALPHA_MODES, (name) => `Alpha mode ${name}`, (value) => `image alpha ${value}`),
       ...each(TRANSFERS, (name) => `Transfer function ${name}`, (value) => `image transfer ${value}`),
       ...each(PRIMARIES, (name) => `Primaries ${name}`, (value) => `image primaries ${value}`),
@@ -174,7 +177,8 @@ export const SECTIONS = [
     defined: "\"Canvas data (18)\" and \"Canvas (19)\" in [the resources](resources.md)",
     items: [
       ["Canvas data of data kind 0 (font file)", "canvas data 0"],
-      ["Canvas data of data kind 1 (image)", "canvas data 1"],
+      ["Canvas data of data kind 1 (image) with pixels", "canvas data 1 pixels"],
+      ["Canvas data of data kind 1 (image) with an image file", "canvas data 1 file"],
       ["Canvas data of data kind 2 (command list)", "canvas data 2"],
       ["Canvas data of data kind 3 (document drawing)", "canvas data 3"],
       ["A document drawing whose Font names a font file of Canvas data", "drawing font canvas data"],
@@ -325,6 +329,15 @@ export function clipFacts(bytes) {
     return { facts, error, fontIdentities: new Set() };
   }
   const add = (fact) => facts.add(fact);
+  // The encoding of an Image message that carries pixels.
+  const addPixels = (image) => {
+    add(`image layout ${image.channelLayout}`);
+    add(`image sample ${image.sampleType}`);
+    add(`image alpha ${image.alphaMode}`);
+    add(`image transfer ${image.transferFunction}`);
+    add(`image primaries ${image.primaries}`);
+    if (image.canvasToneMapping === 1) add("image tone mapping");
+  };
   add(`codec ${clip.header.codec}`);
   const frames = clip.records.filter((record) => record.name === "Frame");
   if (frames.length === 1) add("clip still");
@@ -389,12 +402,8 @@ export function clipFacts(bytes) {
       if (message.entryKind === 0) add("image kind 0");
       else add(message.glyphBox[4] === 1 ? "image kind 1 whole" : "image kind 1 quarter");
       if (message.contentsOpaque === 1) add("image opaque");
-      add(`image layout ${message.channelLayout}`);
-      add(`image sample ${message.sampleType}`);
-      add(`image alpha ${message.alphaMode}`);
-      add(`image transfer ${message.transferFunction}`);
-      add(`image primaries ${message.primaries}`);
-      if (message.canvasToneMapping === 1) add("image tone mapping");
+      if (message.file !== undefined) add(`image file ${message.file.format}`);
+      else addPixels(message);
       if (images.get(key) === "image") add("image replaced");
       if (images.get(key) === "canvas" || canvases.has(message.image) && message.entryKind === 0) add("canvas image index");
       if (message.entryKind === 0 && message.image >= 0x7F00) add("image plane");
@@ -423,7 +432,7 @@ export function clipFacts(bytes) {
         }
       }
     } else if (message.kind === 18) {
-      add(`canvas data ${message.dataKind}`);
+      add(message.dataKind !== 1 ? `canvas data ${message.dataKind}` : `canvas data 1 ${message.file === undefined ? "pixels" : "file"}`);
       if (message.dataKind === 0) canvasFonts.add(message.identity);
       if (message.dataKind === 3) {
         drawings.add(message.identity);

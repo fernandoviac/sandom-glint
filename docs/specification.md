@@ -1,10 +1,10 @@
 # Glint stream format
 
-**Status:** NORMATIVE for format version 16. Two documents are part of this specification:
+**Status:** NORMATIVE for format version 17. Two documents are part of this specification:
 [the frame streams](streams.md) define the bytes of the six streams, and
 [the resources](resources.md) define the resource identities and the
 resource messages. The format is not declared stable: a reader reads only
-format version 16 (see "Versions"). [Glint clips](clips.md) keep the
+format version 17 (see "Versions"). [Glint clips](clips.md) keep the
 messages of a connection with the presentation time of each frame, in a
 file that a player draws without a network. A program that writes Glint
 messages, for a connection or for a clip, starts at "Writing messages".
@@ -22,8 +22,8 @@ current version, and no reader reads an older version:
 
 | Data | Version that a reader reads | Another version |
 | --- | --- | --- |
-| A stream | Format version 16 among the formats of the Hello | Error 10: the value is the newest format of the Hello (0 when it names none), the offset is the version supported (16) |
-| A clip | Clip format version 2, which holds Glint format version 16 | Error 24 of [the clips](clips.md): the error names the version read and the version supported |
+| A stream | Format version 17 among the formats of the Hello | Error 10: the value is the newest format of the Hello (0 when it names none), the offset is the version supported (17) |
+| A clip | Clip format version 2, which holds Glint format version 17 | Error 24 of [the clips](clips.md): the error names the version read and the version supported |
 
 A reader does not convert a message of an older version, and it does not
 skip a field that it does not know. A writer writes the current version
@@ -71,6 +71,14 @@ order of the commands and the rules that make a frame valid.
 | 4 | Scrollbar rows | The scrollbar parts that the scrollbar commands paint |
 | 5 | Resource requests | The glyphs and paths that the frame draws |
 
+A client draws the visible rectangle of the Configuration message. A
+server can leave out of a frame each draw that shows nothing in that
+rectangle, with its glyph entries, its resource requests and its images.
+The frame then shows the same pixels, and its length depends on the
+content near the viewport and not on the length of the document. A client
+gets the other draws in the frames that show them: it must not scroll a
+frame by itself.
+
 ## Resources
 
 A resource message precedes the first frame that reads the resource.
@@ -92,8 +100,10 @@ The server therefore sends each font file as byte ranges at their offsets
 in the file: the skeleton of the file in the Font message, and the data of
 each glyph that a frame draws in a Glyphs message.
 
-Images carry decoded pixels: a raster image and a bitmap color glyph
-(`sbix` or `CBDT`). The server sends an image again when its image entry
+A raster image from a JPEG, PNG or WebP file goes as that file, and the
+client decodes it ("Image files" in [the resources](resources.md)). Each
+other raster image and a bitmap color glyph (`sbix` or `CBDT`) goes as
+decoded pixels. The server sends an image again when its image entry
 changes.
 
 An SVG image (an `<img>`, a CSS background, mask or border image, a 2D
@@ -328,7 +338,9 @@ order of "Order of the resource messages" in [the resources](resources.md):
   message of the drawing when the client does not hold it, then a Canvas
   message;
 - an Image release message for each image or canvas that the client keeps
-  and that the server no longer sends.
+  and that the server no longer sends. A server that leaves out the draws
+  outside the viewport can keep the image of such a draw at the client: it
+  sends the release when the document no longer draws the image.
 
 A WebGPU canvas or a video frame has its pixels only in a GPU texture. A
 server without a GPU does not send it: a frame that draws one is error 16.
@@ -647,21 +659,21 @@ client that reports an error closes the connection.
 | 7 | Delta base is not a frame that the client keeps | the client's current sequence |
 | 8 | Font number without a Font message, or a Font message that the client cannot register | the font number; the offset is the number of Font messages of the connection. A file source that is not an earlier font also gives error 8 |
 | 9 | Allocation failed | the byte count |
-| 10 | No format in common: the Hello names no format that the receiving endpoint reads | the newest format of the Hello (0 when it names none); the offset is the format version of the receiving endpoint (16), so the error names both versions |
+| 10 | No format in common: the Hello names no format that the receiving endpoint reads | the newest format of the Hello (0 when it names none); the offset is the format version of the receiving endpoint (17), so the error names both versions |
 | 11 | Acknowledge of a frame that is not in flight | the received sequence |
 | 12 | Operation in the wrong endpoint state | the endpoint flags, or the entry kind |
 | 13 | The core has no definition of the path, or a Path message whose bounds differ from the client's own by more than one f32 step ([the resources](resources.md), "Path") | the path index; for the bounds, the number of f32 steps (0x7FFFFFFF for more, or for NaN), and the offset is the bound (0 minimum x, 1 minimum y, 2 maximum x, 3 maximum y) |
-| 14 | A glyph stream of more than 161,319 entries ("Limits"), or a frame while the client keeps all its frame slots | the stream length, or the frame's sequence |
+| 14 | A glyph stream of more than 161,319 entries ("Limits"), at the server that writes the frame or at the client that reads it, or a frame while the client keeps all its frame slots | the stream length, or the frame's sequence |
 | 15 | No codec in common, or a codec the client did not offer | the codec bits |
 | 16 | A frame draws a WebGPU canvas or a video frame, or a 2D canvas whose command list draws one | the image index |
 | 17 | A font file range or table outside the file, a glyph ID past the file's glyph count, a malformed table record, or a range of a Font or Glyphs payload whose bytes differ from nonzero bytes that the client's file holds at its offset (inconsistent data: [the resources](resources.md), "Lifetimes") | the length, glyph count or table tag; for a differing range, the range length; the offset is the file offset or the glyph ID |
-| 18 | A frame's command stream breaks a rule of [the frame streams](streams.md): a command that format 16 does not have or that the end of the stream cuts, a rect with `flags & 3` = 0, a text glyph span outside stream 1 or a `glyphOffset` that is not a multiple of 14, a gradient stop span outside stream 3, an extend mode of 3 or reflect on a CSS kind, a text weight of 0 or above 1000, a variation key that no Variation message defined, an image kind above 1 or an image with flag bit 7, a path kind above 2 in an SVG path command or a path-mask clip entry, an image index or a path index outside the index space of its kind, a Color glyph command whose slot no Color glyph message installed | the opcode or the field (the index for an index outside its space); the offset is the byte offset of the command in stream 0 |
+| 18 | A frame's command stream breaks a rule of [the frame streams](streams.md): a command that format 17 does not have or that the end of the stream cuts, a rect with `flags & 3` = 0, a text glyph span outside stream 1 or a `glyphOffset` that is not a multiple of 14, a gradient stop span outside stream 3, an extend mode of 3 or reflect on a CSS kind, a text weight of 0 or above 1000, a variation key that no Variation message defined, an image kind above 1 or an image with flag bit 7, a path kind above 2 in an SVG path command or a path-mask clip entry, an image index or a path index outside the index space of its kind, a Color glyph command whose slot no Color glyph message installed | the opcode or the field (the index for an index outside its space); the offset is the byte offset of the command in stream 0 |
 | 19 | A record type the message kind does not have, a record field of the wrong kind, too many or too few fields, or a body longer than its record; a Variation message whose key is 0, above 255, already defined or not the next key, or whose optical sizing byte is above 1 | the record type, the field code or the field count; the offset is the message kind or the field index; for a Variation message, the key or the optical sizing byte |
 | 20 | A Color glyph slot or path slot outside the capacity (the 16129th Color glyph message of the connection, the 16385th path row of the connection, or a program path slot that no path row installed), or a program that breaks a rule of "Color glyph" in [the resources](resources.md): an operation length below 4 or past the program, an unknown operation code, a length that differs from the length of the code, a FILL stop count of 0 or above 255, a pop that does not close the innermost open group, clip or mask, a depth above 32, or an operation that stays open at the end | the slot or the path slot, and the offset is the capacity (16128 or 16384); for a program rule, the length, code, stop count, path slot or depth, and the offset is the byte offset of the operation in the program |
 | 21 | A stream of a frame that breaks its record rules before the client plans the frame: a stream 1 length that is not a multiple of 14; a stream 2 length that is not a multiple of 8 or is less than 8; a stream 3 length that is not a multiple of 28; a stream 4 length that is not a multiple of 40; a stream 5 that is not empty and not `4 + 20 × count` bytes; a row kind above 1; a glyph row whose font number has no Font message, whose variation key no Variation message defined, or whose font size or optical size is negative or not finite; a path row whose path kind is above 2, whose path index is outside the index space of its path kind, or whose screen size is negative or not finite | for a stream length, the offset is the length and the value is the stream index; for a row field, the offset is the byte offset of the field in stream 5 and the value is the field |
-| 22 | An image whose encoding format 16 does not carry: an ICC transfer function at the server, or an enumeration value outside its table at the client ("Image" in [the resources](resources.md)) | the field; the offset is the byte offset of the field in the Image body |
-| 23 | An Image, Image release, Path or Canvas message names a kind that format 16 does not have, or an index outside the index space of its kind ("Identities" in [the resources](resources.md)) | the index; the offset is the kind |
-| 36 | A Canvas data message whose data kind format 16 does not have, or whose payload breaks the layout of its data kind ("Canvas data (18)" in [the resources](resources.md)) | the field or the payload length; the offset is the byte offset of the field in the payload, or 0xFFFFFFFF for the data kind |
+| 22 | An image whose encoding format 17 does not carry: an ICC transfer function at the server, or an enumeration value outside its table at the client ("Image" in [the resources](resources.md)); an image file that the client cannot decode, or whose decoded size differs from the message | the field, or the decoded side; the offset is the byte offset of the field in the Image body |
+| 23 | An Image, Image release, Path or Canvas message names a kind that format 17 does not have, or an index outside the index space of its kind ("Identities" in [the resources](resources.md)) | the index; the offset is the kind |
+| 36 | A Canvas data message whose data kind format 17 does not have, or whose payload breaks the layout of its data kind ("Canvas data (18)" in [the resources](resources.md)) | the field or the payload length; the offset is the byte offset of the field in the payload, or 0xFFFFFFFF for the data kind |
 | 37 | A Canvas data message whose payload does not have the SHA-256 of its identity, or a command list or a Canvas message that names data that the client does not hold or holds as another data kind | the data kind that the name needs, or 0xFFFFFFFF for an identity that differs; the offset is the byte offset of the name in the payload, or of the identity in the Canvas body |
 
 Codes 24 to 35 are the errors of [the clips](clips.md).

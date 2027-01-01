@@ -17,6 +17,8 @@ import {
   SAMPLE_TYPES,
 } from "sandom/paint";
 import { glintConstant } from "./glint-constants.js";
+import { carriedImageFile, decodeCarriedImageFile, SAMPLE_IMAGE_FILE } from "./raster-image-file.js";
+import { RemoteRasterError } from "./raster-stream-error.js";
 
 // The data kinds of a Canvas data message.
 export const DATA = Object.freeze({
@@ -37,9 +39,9 @@ const FORMATS = ["rgba8unorm", "rgba16float"];
 const COLOR_SPACES = ["srgb", "display-p3"];
 const SOURCE_KIND = Object.freeze({ none: 0, image: 1, list: 2, drawing: 3 });
 
-// Format 16 carries the records of one version of Sandom's canvas core.
+// Format 17 carries the records of one version of Sandom's canvas core.
 if (CANVAS_RECORD_VERSION !== WIRE_RECORD_VERSION) {
-  throw new Error(`Sandom's canvas core writes record version ${CANVAS_RECORD_VERSION}; Glint format 16 carries record ` +
+  throw new Error(`Sandom's canvas core writes record version ${CANVAS_RECORD_VERSION}; Glint format 17 carries record ` +
     `version ${WIRE_RECORD_VERSION} (sandom-glint docs/resources.md, "Command records"). Build the Glint core from a ` +
     "Sandom whose canvas records are that version, or change the format");
 }
@@ -127,8 +129,19 @@ export function createCanvasData(identify) {
 }
 
 // The payload of an image (data kind 1): a renderer image entry
-// { width, height, descriptor }.
-function imagePayload({ descriptor }) {
+// { width, height, descriptor, file }.
+function imagePayload(entry) {
+  const { descriptor } = entry;
+  const file = carriedImageFile(entry);
+  if (file !== null) {
+    const payload = new Uint8Array(IMAGE_HEADER + file.byteLength);
+    const view = new DataView(payload.buffer);
+    view.setUint32(0, descriptor.width, true);
+    view.setUint32(4, descriptor.height, true);
+    payload[13] = SAMPLE_IMAGE_FILE;
+    payload.set(file, IMAGE_HEADER);
+    return payload;
+  }
   const encoding = descriptor.colorEncoding;
   const pixels = new Uint8Array(descriptor.pixels.buffer, descriptor.pixels.byteOffset, descriptor.pixels.byteLength);
   const payload = new Uint8Array(IMAGE_HEADER + pixels.byteLength);
@@ -201,7 +214,7 @@ function listPayload(snapshot, sources, fonts) {
 
 function wireIndex(values, value, name) {
   const index = values.indexOf(value);
-  if (index < 0) throw new RangeError(`A recorded canvas has the ${name} ${value}; Glint format 16 carries ${values.join(" and ")}`);
+  if (index < 0) throw new RangeError(`A recorded canvas has the ${name} ${value}; Glint format 17 carries ${values.join(" and ")}`);
   return index;
 }
 
@@ -243,7 +256,7 @@ export function createCanvasHoldings(drawDrawing) {
         return;
       }
       if (kind === DATA.fontFile) held.set(name, payload);
-      else if (kind === DATA.image) held.set(name, readImage(payload));
+      else if (kind === DATA.image) held.set(name, await readImage(payload));
       else if (kind === DATA.drawing) held.set(name, await drawDrawing(payload, identity, (file) => get(DATA.fontFile, file)));
       else {
         const source = readList(payload, get);
@@ -313,8 +326,15 @@ export function createCanvasHoldings(drawDrawing) {
 const enumName = paintEnumName;
 
 // The renderer image entry of an image payload (data kind 1).
-function readImage(payload) {
+async function readImage(payload) {
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (payload[13] === SAMPLE_IMAGE_FILE) {
+    const width = view.getUint32(0, true);
+    const height = view.getUint32(4, true);
+    const refuse = (byte, value, cause) => Object.assign(
+      new RemoteRasterError("canvas data", glintConstant("REMOTE_RASTER_ERROR_CANVAS_LAYOUT"), byte, value), { cause });
+    return { width, height, descriptor: await decodeCarriedImageFile(payload.slice(IMAGE_HEADER), width, height, refuse) };
+  }
   const sampleType = enumName("sample", payload[13]);
   const transferFunction = enumName("transfer", payload[16]);
   const ArrayType = SAMPLE_TYPES[sampleType].arrayConstructor;
